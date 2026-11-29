@@ -118,7 +118,7 @@ export function LanguageLearningPage() {
           >
             {t('languages.matrixTitle')}
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             {t('languages.phrasesPracticed')}:{' '}
             <strong className="tabular-nums">{learningProgress.languagePhrasesPracticed}</strong> ·{' '}
             {t('languages.languagesExplored')}:{' '}
@@ -143,7 +143,7 @@ export function LanguageLearningPage() {
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
               {t('settings.langExplainDesc')}
             </p>
           </div>
@@ -164,7 +164,7 @@ export function LanguageLearningPage() {
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
               {t('settings.langLearningDesc')}
             </p>
           </div>
@@ -185,7 +185,7 @@ export function LanguageLearningPage() {
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
               {t('settings.langRecognitionDesc')}
             </p>
           </div>
@@ -206,7 +206,7 @@ export function LanguageLearningPage() {
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
               {t('settings.langInterfaceDesc')}
             </p>
           </div>
@@ -227,7 +227,7 @@ export function LanguageLearningPage() {
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
               {t('settings.langTutorVoiceDesc')}
             </p>
           </div>
@@ -302,10 +302,11 @@ export function LanguageLearningPage() {
                 className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900"
               >
                 <div className="space-y-2.5">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
                     {targetLang.name} · {phrase.category}
                   </p>
                   <p
+                    lang={targetLang.code}
                     dir={targetLang.direction}
                     className="font-display text-xl font-semibold text-slate-900 dark:text-white"
                   >
@@ -317,7 +318,7 @@ export function LanguageLearningPage() {
                   <p className="text-sm text-slate-700 dark:text-slate-200">
                     {t('languages.meaning')}: {phrase.englishMeaning}
                   </p>
-                  <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                     {t('languages.grammarNote')}: {phrase.grammarTip}
                   </p>
                 </div>
@@ -358,7 +359,7 @@ export function LanguageLearningPage() {
                     className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-45 ${
                       isListeningThis
                         ? 'bg-red-600 text-white'
-                        : 'bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-600'
+                        : 'bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-700 dark:hover:bg-teal-600'
                     }`}
                   >
                     <Mic className="h-3.5 w-3.5" aria-hidden="true" />
@@ -396,12 +397,12 @@ export function LanguageLearningPage() {
               className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="space-y-1.5">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   {targetLang.name} · {t('tutor.explainInLabel')}: {explainLang.name}
                 </p>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                   {scenario.title}
-                </h3>
+                </h2>
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                   {scenario.description}
                 </p>
@@ -466,7 +467,7 @@ export function LanguageLearningPage() {
                 key={ex.id}
                 className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-slate-900"
               >
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   {t('languages.exerciseSubtitle', { lang: targetLang.name })}
                 </p>
                 <p className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -493,7 +494,7 @@ export function LanguageLearningPage() {
                         onClick={() => handleChooseExercise(ex.id, idx, ex.correctIndex)}
                         className={`flex min-h-[44px] cursor-pointer items-center justify-between rounded-lg border px-4 py-2 text-left text-xs font-medium ${cls}`}
                       >
-                        <span dir={targetLang.direction}>{opt}</span>
+                        <span lang={targetLang.code} dir={targetLang.direction}>{opt}</span>
                         {revealed && isCorrect && (
                           <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                         )}

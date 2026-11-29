@@ -109,7 +109,7 @@ export function ConversationStage({
           </span>
         </div>
 
-        <div className="text-xs text-slate-500 dark:text-slate-400">
+        <div className="text-xs text-slate-600 dark:text-slate-400">
           {serverMode === 'live' ? (
             <span>{t('nav.modeLive')}</span>
           ) : (
@@ -179,16 +179,16 @@ export function ConversationStage({
               <p className="text-sm font-medium text-teal-800 dark:text-teal-400">
                 {t('nav.tagline')}
               </p>
-              <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl [text-wrap:balance] dark:text-white">
+              <h2 className="font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl [text-wrap:balance] dark:text-white">
                 {t('tutor.welcomeHeading')}
-              </h1>
+              </h2>
               <p className="max-w-xl text-base leading-relaxed text-slate-600 dark:text-slate-300">
                 {t('tutor.welcomeSubheading')}
               </p>
             </div>
 
             <div className="mt-8 border-t border-slate-200 pt-6 dark:border-slate-800">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
                 {t('tutor.tryAsking')}
               </p>
               <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -236,8 +236,8 @@ export function ConversationStage({
                     <div
                       className={`mb-2 flex items-center justify-between gap-3 text-xs ${
                         isUser
-                          ? 'text-slate-300 dark:text-teal-100'
-                          : 'text-slate-500 dark:text-slate-400'
+                          ? 'text-slate-200 dark:text-teal-100'
+                          : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
                       <div className="flex flex-wrap items-center gap-2">
@@ -271,6 +271,7 @@ export function ConversationStage({
                     </div>
 
                     <div
+                      lang={msgLang.code}
                       dir={msgLang.direction}
                       className={`whitespace-pre-line text-[15px] leading-relaxed sm:text-base ${
                         isUser ? 'text-white' : 'text-slate-800 dark:text-slate-100'
@@ -312,7 +313,7 @@ export function ConversationStage({
                               </button>
                             )
                           ) : (
-                            <span className="text-xs text-slate-400">
+                            <span className="text-xs text-slate-600 dark:text-slate-400">
                               {t('voice.unsupported')}
                             </span>
                           )}

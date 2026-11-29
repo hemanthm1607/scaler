@@ -670,7 +670,33 @@ test('v2.4 Security hardening: enforces headers, blocks untrusted Origins with 4
     assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(healthRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
     assert.match(healthRes.headers.get('permissions-policy') ?? '', /camera=\(\)/);
+    assert.equal(healthRes.headers.get('cross-origin-opener-policy'), 'same-origin-allow-popups');
     assert.equal(healthRes.headers.get('x-frame-options'), null);
+
+    // Crawler / SEO robots.txt endpoint returns plain-text 200 OK (never SPA HTML)
+    const robotsRes = await fetch(`${baseUrl}/robots.txt`);
+    assert.equal(robotsRes.status, 200);
+    assert.match(robotsRes.headers.get('content-type') ?? '', /text\/plain/i);
+    const robotsBody = await robotsRes.text();
+    assert.match(robotsBody, /User-agent:\s*\*/);
+    assert.match(robotsBody, /Allow:\s*\//);
+
+    // Production mode enables strict Content-Security-Policy without breaking audio or fonts
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const prodHealthRes = await fetch(`${baseUrl}/api/health`);
+      const csp = prodHealthRes.headers.get('content-security-policy') ?? '';
+      assert.match(csp, /default-src 'self'/);
+      assert.match(csp, /media-src 'self' blob: data:/);
+      assert.match(csp, /object-src 'none'/);
+    } finally {
+      if (prevNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = prevNodeEnv;
+      }
+    }
 
     // Untrusted cross-origin request rejected with 403 JSON
     const evilRes = await fetch(`${baseUrl}/api/tutor`, {

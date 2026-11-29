@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -10,6 +10,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { getLanguageOption, getSubjectLabel } from '../data/languages';
 import { useGlobalVoice } from '../context/VoiceAssistantContext';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useI18n } from '../i18n/useI18n';
 import { computeCurrentStreak } from '../store/storage';
 import type { SubjectId } from '../types/tutor';
@@ -25,17 +26,12 @@ export function MyLearningPage() {
   } = useApp();
 
   const [confirmReset, setConfirmReset] = useState(false);
+  const resetDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeResetDialog = useCallback(() => setConfirmReset(false), []);
   const voice = useGlobalVoice();
   const { t } = useI18n();
 
-  useEffect(() => {
-    if (!confirmReset) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setConfirmReset(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmReset]);
+  useDialogFocusTrap(confirmReset, resetDialogRef, closeResetDialog);
 
   const streakDays = computeCurrentStreak(learningProgress.activeDates);
   const totalMessages = conversations.reduce((sum, c) => sum + c.messages.length, 0);
@@ -113,7 +109,7 @@ export function MyLearningPage() {
               key={stat.label}
               className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
             >
-              <p className="text-xs text-slate-500 dark:text-slate-400">{stat.label}</p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">{stat.label}</p>
               <p className="mt-1.5 font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
                 {stat.value}
               </p>
@@ -140,7 +136,7 @@ export function MyLearningPage() {
               <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
                 {t('learning.noSubjectActivity')}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 {t('learning.noSubjectActivityHint')}
               </p>
               <button
@@ -161,7 +157,7 @@ export function MyLearningPage() {
                       <span className="font-medium text-slate-800 dark:text-slate-200">
                         {getSubjectLabel(subjectId)}
                       </span>
-                      <span className="tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="tabular-nums text-slate-600 dark:text-slate-400">
                         {count} {count === 1 ? 'interaction' : 'interactions'}
                       </span>
                     </div>
@@ -222,7 +218,7 @@ export function MyLearningPage() {
                     <p className="text-xs font-semibold text-slate-900 dark:text-white">
                       {item.title}
                     </p>
-                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                       {item.earned ? t('learning.earned') : t('learning.notYet')}
                     </span>
                   </div>
@@ -269,7 +265,7 @@ export function MyLearningPage() {
                   className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-slate-800 dark:bg-slate-900"
                 >
                   <div className="space-y-2">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       {getSubjectLabel(concept.subject)} · {langObj.name} · Saved{' '}
                       {new Date(concept.savedAt).toLocaleDateString()}
                     </p>
@@ -277,6 +273,7 @@ export function MyLearningPage() {
                       {concept.title}
                     </h3>
                     <p
+                      lang={langObj.code}
                       dir={langObj.direction}
                       className="text-xs leading-relaxed text-slate-600 dark:text-slate-300"
                     >
@@ -317,7 +314,7 @@ export function MyLearningPage() {
                       type="button"
                       onClick={() => removeConcept(concept.id)}
                       aria-label={`${t('common.delete')} ${concept.title}`}
-                      className="rounded p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                      className="rounded p-1.5 text-slate-600 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -332,6 +329,8 @@ export function MyLearningPage() {
       {/* Reset Progress Confirmation Dialog */}
       {confirmReset && (
         <div
+          ref={resetDialogRef}
+          tabIndex={-1}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
           role="dialog"
           aria-modal="true"
@@ -350,7 +349,7 @@ export function MyLearningPage() {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setConfirmReset(false)}
+                onClick={closeResetDialog}
                 className="min-h-[40px] cursor-pointer rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200"
               >
                 {t('common.cancel')}

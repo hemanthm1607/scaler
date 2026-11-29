@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioWaveform, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { ConversationStage } from '../components/ConversationStage';
 import { VoiceControlDock } from '../components/VoiceControlDock';
@@ -10,6 +10,7 @@ import {
   LANGUAGE_OPTIONS,
   SUBJECT_OPTIONS,
 } from '../data/languages';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useI18n } from '../i18n/useI18n';
 import type { ChatMessage, TeachingStyle, TutorPersonality } from '../types/tutor';
 
@@ -54,6 +55,10 @@ export function TutorPage() {
 
   const { t } = useI18n();
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
+  const mobilePanelRef = useRef<HTMLDivElement | null>(null);
+  const closeMobilePanel = useCallback(() => setMobilePanelOpen(false), []);
+
+  useDialogFocusTrap(mobilePanelOpen, mobilePanelRef, closeMobilePanel);
 
   const messages = activeConversation ? activeConversation.messages : [];
   const voice = useGlobalVoice();
@@ -120,15 +125,6 @@ export function TutorPage() {
     }
   }, [consumePendingAutoPrompt, handleAsk, pendingAutoPrompt]);
 
-  useEffect(() => {
-    if (!mobilePanelOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobilePanelOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobilePanelOpen]);
-
   const handleNewSession = () => {
     voice.stopListening();
     voice.stopSpeaking(false);
@@ -157,9 +153,9 @@ export function TutorPage() {
         </h2>
         <button
           type="button"
-          onClick={() => setMobilePanelOpen(false)}
+          onClick={closeMobilePanel}
           aria-label={t('common.close')}
-          className="rounded-lg p-2 text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
+          className="rounded-lg p-2 text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -186,7 +182,7 @@ export function TutorPage() {
                 explanationLanguage: e.target.value,
               })
             }
-            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-teal-700 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-teal-700 focus-visible:ring-2 focus-visible:ring-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus-visible:ring-teal-400"
           >
             {LANGUAGE_OPTIONS.map((lang) => (
               <option key={lang.code} value={lang.code}>
@@ -211,7 +207,7 @@ export function TutorPage() {
                 learningLanguage: e.target.value === 'none' ? null : e.target.value,
               })
             }
-            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-teal-700 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-teal-700 focus-visible:ring-2 focus-visible:ring-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus-visible:ring-teal-400"
           >
             <option value="none">{t('tutor.none')}</option>
             {LANGUAGE_OPTIONS.map((lang) => (
@@ -220,7 +216,7 @@ export function TutorPage() {
               </option>
             ))}
           </select>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             {t('tutor.explainInLabel')}: {explainLangObj.name}
           </p>
         </div>
@@ -287,7 +283,7 @@ export function TutorPage() {
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
             Optional Subject Focus
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
             Ask anything without choosing a subject, or filter starter ideas below.
           </p>
         </div>
@@ -303,7 +299,7 @@ export function TutorPage() {
                 onClick={() => setActiveSubject(subj.id)}
                 className={`min-h-[32px] cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                   active
-                    ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-600 dark:bg-teal-600'
+                    ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-700 dark:bg-teal-700'
                     : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
                 }`}
               >
@@ -439,6 +435,8 @@ export function TutorPage() {
       {/* Mobile Tutor Controls Drawer */}
       {mobilePanelOpen && (
         <div
+          ref={mobilePanelRef}
+          tabIndex={-1}
           className="fixed inset-0 z-50 flex justify-end bg-slate-900/45 lg:hidden"
           role="dialog"
           aria-modal="true"
@@ -446,7 +444,7 @@ export function TutorPage() {
         >
           <div
             className="flex-1"
-            onClick={() => setMobilePanelOpen(false)}
+            onClick={closeMobilePanel}
             aria-hidden="true"
           />
           <div className="h-full w-full max-w-sm bg-white shadow-xl dark:bg-slate-900">

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import {
   AudioWaveform,
   BookOpen,
@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useI18n } from '../i18n/useI18n';
 import type { TranslationKey } from '../i18n/translations';
 import type { PageId } from '../types/tutor';
@@ -48,6 +49,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   } = useApp();
   const { t } = useI18n();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+
+  useDialogFocusTrap(mobileMenuOpen, mobileDrawerRef, closeMobileMenu);
 
   const collapsed = settings.sidebarCollapsed;
   const effectiveLive = serverMode === 'live' && !settings.preferLocalDemoMode;
@@ -59,22 +64,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     setMobileMenuOpen(false);
   };
 
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMobileMenuOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileMenuOpen]);
-
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-slate-900 focus:px-4 focus:py-2 focus:text-sm font-medium focus:text-white dark:focus:bg-teal-600"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-slate-900 focus:px-4 focus:py-2 focus:text-sm font-medium focus:text-white dark:focus:bg-teal-700"
       >
         {t('nav.skipToMain')}
       </a>
@@ -102,7 +96,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               onClick={() => updateSettings({ sidebarCollapsed: !collapsed })}
               aria-label={collapsed ? t('nav.expandSidebar') : t('nav.collapseSidebar')}
               aria-expanded={!collapsed}
-              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white transition-colors"
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white transition-colors"
             >
               {collapsed ? (
                 <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
@@ -125,7 +119,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   title={collapsed ? label : undefined}
                   className={`flex min-h-[42px] w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                     active
-                      ? 'bg-teal-700 text-white dark:bg-teal-600'
+                      ? 'bg-teal-700 text-white dark:bg-teal-700'
                       : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                   } ${collapsed ? 'justify-center px-0' : ''}`}
                 >
@@ -137,7 +131,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </nav>
 
           {!collapsed && (
-            <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <div className="border-t border-slate-200 px-4 py-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
               <p className="font-medium text-slate-700 dark:text-slate-300">
                 {effectiveLive ? t('nav.modeLive') : t('nav.modeDemo')}
               </p>
@@ -183,7 +177,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </header>
         )}
 
-        <main id="main-content" className="flex min-h-0 flex-1 flex-col">
+        <main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus:outline-none">
           {children}
         </main>
       </div>
@@ -191,6 +185,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile Navigation Drawer */}
       {mobileMenuOpen && (
         <div
+          ref={mobileDrawerRef}
+          tabIndex={-1}
           className="fixed inset-0 z-50 flex lg:hidden"
           role="dialog"
           aria-modal="true"
@@ -203,7 +199,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen(false)}
+                onClick={closeMobileMenu}
                 aria-label={t('nav.closeMenu')}
                 className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
@@ -222,7 +218,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     aria-current={active ? 'page' : undefined}
                     className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors ${
                       active
-                        ? 'bg-teal-700 text-white dark:bg-teal-600'
+                        ? 'bg-teal-700 text-white dark:bg-teal-700'
                         : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
                     }`}
                   >
@@ -233,13 +229,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               })}
             </nav>
 
-            <div className="border-t border-slate-200 p-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <div className="border-t border-slate-200 p-4 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
               {effectiveLive ? t('nav.modeLive') : t('nav.modeDemo')}
             </div>
           </div>
           <div
             className="flex-1 bg-slate-900/45 backdrop-blur-[1px]"
-            onClick={() => setMobileMenuOpen(false)}
+            onClick={closeMobileMenu}
             aria-hidden="true"
           />
         </div>

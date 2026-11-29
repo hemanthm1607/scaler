@@ -160,7 +160,7 @@ export function HomePage() {
                   ? 'bg-red-600 hover:bg-red-700'
                   : isSpeaking
                     ? 'bg-sky-700 hover:bg-sky-800'
-                    : 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500'
+                    : 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-700 dark:hover:bg-teal-600'
               }`}
             >
               {isListening ? (
@@ -202,7 +202,7 @@ export function HomePage() {
 
         {/* Clickable Voice Command Examples */}
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
             {t('home.voiceTipsTitle')}:
           </span>
           {HERO_VOICE_EXAMPLES.map((example) => (
@@ -233,7 +233,7 @@ export function HomePage() {
             value={quickPrompt}
             onChange={(e) => setQuickPrompt(e.target.value)}
             placeholder={t('home.askAnythingPlaceholder')}
-            className="min-h-[46px] flex-1 rounded-lg border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:focus:border-teal-500"
+            className="min-h-[46px] flex-1 rounded-lg border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-600 focus:border-teal-700 focus:bg-white focus-visible:ring-2 focus-visible:ring-teal-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:placeholder:text-slate-400 dark:focus:border-teal-500 dark:focus-visible:ring-teal-400"
           />
           <button
             type="submit"
@@ -249,7 +249,7 @@ export function HomePage() {
       <section aria-label={t('nav.learning')}>
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
               {t('learning.sessions')}
             </p>
             <p className="mt-2 font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -258,7 +258,7 @@ export function HomePage() {
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
               {t('learning.topicsExplored')}
             </p>
             <p className="mt-2 font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -267,7 +267,7 @@ export function HomePage() {
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
               {t('learning.studyTime')}
             </p>
             <p className="mt-2 font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -276,7 +276,7 @@ export function HomePage() {
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
               {t('learning.dayStreak')}
             </p>
             <p className="mt-2 font-display text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -305,7 +305,7 @@ export function HomePage() {
               <p className="text-sm font-semibold text-slate-900 dark:text-white">
                 {t('nav.tutor')}
               </p>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                 {t('tutor.subtitle')}
               </p>
             </div>
@@ -321,7 +321,7 @@ export function HomePage() {
               <p className="text-sm font-semibold text-slate-900 dark:text-white">
                 {t('nav.blint')}
               </p>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                 {t('blint.subtitle')}
               </p>
             </div>
@@ -337,7 +337,7 @@ export function HomePage() {
               <p className="text-sm font-semibold text-slate-900 dark:text-white">
                 {t('nav.explore')}
               </p>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                 {t('explore.subtitle')}
               </p>
             </div>
@@ -353,7 +353,7 @@ export function HomePage() {
               <p className="text-sm font-semibold text-slate-900 dark:text-white">
                 {t('nav.languages')}
               </p>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                 {t('languages.subtitle')}
               </p>
             </div>
@@ -421,7 +421,7 @@ export function HomePage() {
                       <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                         {conv.title}
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
                         {conv.modeContext === 'blint' ? t('nav.blint') : t('nav.tutor')} ·{' '}
                         {langObj.name} · {getSubjectLabel(conv.subject)} ·{' '}
                         {t('history.messagesCount', { count: conv.messages.length })}
@@ -471,7 +471,7 @@ export function HomePage() {
                 onChange={(e) => setNewGoalTitle(e.target.value)}
                 placeholder={t('home.addGoalPlaceholder')}
                 maxLength={120}
-                className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-slate-50/70 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-slate-50/70 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-600 focus:border-teal-700 focus:bg-white focus-visible:ring-2 focus-visible:ring-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-400 dark:focus-visible:ring-teal-400"
               />
               <button
                 type="submit"
@@ -485,7 +485,7 @@ export function HomePage() {
 
             {learningProgress.goals.length === 0 ? (
               <div className="space-y-2.5">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   No goals set yet. Add one above or pick a quick starter:
                 </p>
                 <div className="flex flex-col gap-1.5">
@@ -528,7 +528,7 @@ export function HomePage() {
                       <span
                         className={`truncate text-xs font-medium ${
                           goal.completed
-                            ? 'line-through text-slate-400 dark:text-slate-500'
+                            ? 'line-through text-slate-600 dark:text-slate-400'
                             : 'text-slate-800 dark:text-slate-100'
                         }`}
                       >
@@ -539,7 +539,7 @@ export function HomePage() {
                       type="button"
                       onClick={() => deleteGoal(goal.id)}
                       aria-label={`Remove goal ${goal.title}`}
-                      className="rounded p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                      className="rounded p-1 text-slate-600 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -561,7 +561,7 @@ export function HomePage() {
             >
               {t('home.quickTopics')}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               {t('home.voiceTipsBody')}
             </p>
           </div>
@@ -581,7 +581,7 @@ export function HomePage() {
               className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="space-y-2">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   {getSubjectLabel(topic.subject)} · {topic.difficulty} · ~{topic.estimatedMinutes}{' '}
                   min
                 </p>
@@ -598,7 +598,7 @@ export function HomePage() {
                   onClick={() =>
                     launchTopicInMode(topic.starterQuestion, 'tutor', topic.subject)
                   }
-                  className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-500 transition-colors"
+                  className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-teal-700 dark:hover:bg-teal-600 transition-colors"
                 >
                   <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t('common.askTutor')}</span>

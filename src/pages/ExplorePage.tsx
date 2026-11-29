@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type FormEvent } from 'react';
+import { useMemo, useRef, type FormEvent } from 'react';
 import {
   ArrowRight,
   AudioWaveform,
@@ -13,6 +13,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { EXPLORE_TOPICS } from '../data/exploreData';
 import { getSubjectLabel, SUBJECT_OPTIONS } from '../data/languages';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useI18n } from '../i18n/useI18n';
 import type { DifficultyLevel } from '../types/tutor';
 
@@ -39,6 +40,8 @@ export function ExplorePage() {
   } = useApp();
 
   const { t } = useI18n();
+  const quizModalRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocusTrap(Boolean(activeQuizTopic), quizModalRef, closeExploreQuiz);
 
   const filteredTopics = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -64,15 +67,6 @@ export function ExplorePage() {
     if (!cleaned) return;
     launchTopicInMode(`Explain ${cleaned} clearly with a simple example.`, 'tutor', 'any');
   };
-
-  useEffect(() => {
-    if (!activeQuizTopic) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeExploreQuiz();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeQuizTopic, closeExploreQuiz]);
 
   return (
     <div className="mx-auto w-full max-w-[1200px] space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
@@ -104,7 +98,7 @@ export function ExplorePage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('explore.searchPlaceholder')}
-            className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-slate-50/70 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-slate-50/70 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-600 focus:border-teal-700 focus:bg-white focus-visible:ring-2 focus-visible:ring-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-400 dark:focus-visible:ring-teal-400"
           />
         </div>
 
@@ -147,7 +141,7 @@ export function ExplorePage() {
           onClick={() => setSelectedSubject('all')}
           className={`min-h-[36px] cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
             selectedSubject === 'all'
-              ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-600 dark:bg-teal-600'
+              ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-700 dark:bg-teal-700'
               : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
           }`}
         >
@@ -163,7 +157,7 @@ export function ExplorePage() {
               onClick={() => setSelectedSubject(subj.id)}
               className={`min-h-[36px] cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 active
-                  ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-600 dark:bg-teal-600'
+                  ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-700 dark:bg-teal-700'
                   : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
               }`}
             >
@@ -205,7 +199,7 @@ export function ExplorePage() {
               className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <span>
                     {getSubjectLabel(topic.subject)} · {topic.difficulty} · ~{topic.estimatedMinutes}{' '}
                     min
@@ -221,7 +215,7 @@ export function ExplorePage() {
                       })
                     }
                     aria-label={`Save ${topic.title} to My Learning`}
-                    className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-teal-700 dark:hover:bg-slate-800 dark:hover:text-teal-400"
+                    className="rounded p-1.5 text-slate-600 hover:bg-slate-100 hover:text-teal-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-teal-400"
                   >
                     <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -235,7 +229,7 @@ export function ExplorePage() {
                 </p>
 
                 <div className="space-y-1 border-t border-slate-100 pt-3 dark:border-slate-800">
-                  <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                     {t('explore.suggestedPath')}
                   </p>
                   <ol className="list-decimal space-y-0.5 pl-4 text-xs text-slate-600 dark:text-slate-300">
@@ -252,7 +246,7 @@ export function ExplorePage() {
                   onClick={() =>
                     launchTopicInMode(topic.starterQuestion, 'tutor', topic.subject)
                   }
-                  className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 whitespace-nowrap"
+                  className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 dark:bg-teal-700 dark:hover:bg-teal-600 whitespace-nowrap"
                 >
                   <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{t('common.askTutor')}</span>
@@ -284,6 +278,8 @@ export function ExplorePage() {
       {/* Interactive Practice Quiz Modal */}
       {activeQuizTopic && (
         <div
+          ref={quizModalRef}
+          tabIndex={-1}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
           role="dialog"
           aria-modal="true"
@@ -292,7 +288,7 @@ export function ExplorePage() {
           <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   {t('explore.practiceQuiz')} · {getSubjectLabel(activeQuizTopic.subject)}
                 </p>
                 <h2
@@ -306,7 +302,7 @@ export function ExplorePage() {
                 type="button"
                 onClick={closeExploreQuiz}
                 aria-label={t('common.close')}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -355,7 +351,7 @@ export function ExplorePage() {
               </div>
             ) : (
               <div className="space-y-4 pt-5">
-                <p className="text-xs font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                <p className="text-xs font-medium text-slate-600 tabular-nums dark:text-slate-400">
                   {t('explore.questionOf', {
                     current: quizIndex + 1,
                     total: activeQuizTopic.quiz.length,

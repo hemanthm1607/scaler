@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { RotateCcw, Trash2, Volume2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useGlobalVoice } from '../context/VoiceAssistantContext';
@@ -7,6 +7,7 @@ import {
   LANGUAGE_OPTIONS,
   SUBJECT_OPTIONS,
 } from '../data/languages';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import type { TranslationKey } from '../i18n/translations';
 import { useI18n } from '../i18n/useI18n';
 import type {
@@ -53,18 +54,13 @@ export function SettingsPage() {
   const [confirmAction, setConfirmAction] = useState<
     null | 'history' | 'progress' | 'settings' | 'all'
   >(null);
+  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeConfirmDialog = useCallback(() => setConfirmAction(null), []);
 
   const voice = useGlobalVoice();
   const { t } = useI18n();
 
-  useEffect(() => {
-    if (!confirmAction) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setConfirmAction(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmAction]);
+  useDialogFocusTrap(Boolean(confirmAction), confirmDialogRef, closeConfirmDialog);
 
   const matchingVoices = voice.availableVoices.filter((v) => {
     const prefix = settings.tutorVoiceLanguage.replace(/_/g, '-').split('-')[0].toLowerCase();
@@ -110,7 +106,7 @@ export function SettingsPage() {
                 onClick={() => setActiveSection(section.id)}
                 className={`min-h-[40px] cursor-pointer rounded-lg px-3.5 py-2 text-left text-xs font-semibold transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-teal-700 text-white dark:bg-teal-600'
+                    ? 'bg-teal-700 text-white dark:bg-teal-700'
                     : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 lg:border-transparent lg:bg-transparent dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
@@ -148,7 +144,7 @@ export function SettingsPage() {
                       onClick={() => updateSettings({ theme: themeOpt.value })}
                       className={`min-h-[42px] cursor-pointer rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
                         settings.theme === themeOpt.value
-                          ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-500 dark:bg-teal-600'
+                          ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-500 dark:bg-teal-700'
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
                       }`}
                     >
@@ -177,7 +173,7 @@ export function SettingsPage() {
                     </option>
                   ))}
                 </select>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   {t('settings.langInterfaceDesc')}
                 </p>
               </div>
@@ -296,7 +292,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       {t('settings.preferDemoLabel')}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       {t('settings.preferDemoDesc')}
                     </p>
                   </div>
@@ -324,7 +320,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       {t('settings.enableVoice')}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       {t('settings.enableVoiceDesc')}
                     </p>
                   </div>
@@ -341,7 +337,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       {t('settings.autoSpeak')}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       {t('settings.autoSpeakDesc')}
                     </p>
                   </div>
@@ -358,7 +354,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       {t('settings.voiceConfirmations')}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       {t('settings.voiceConfirmationsDesc')}
                     </p>
                   </div>
@@ -377,7 +373,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       {t('settings.handsFreeLabel')}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       {t('settings.handsFreeDesc')}
                     </p>
                   </div>
@@ -394,7 +390,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       {t('settings.interruptionLabel')}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       {t('settings.interruptionDesc')}
                     </p>
                   </div>
@@ -439,6 +435,7 @@ export function SettingsPage() {
                     max={1.5}
                     step={0.05}
                     value={settings.speechRate}
+                    aria-valuetext={`${settings.speechRate.toFixed(2)}x`}
                     onChange={(e) =>
                       updateSettings({ speechRate: Number.parseFloat(e.target.value) })
                     }
@@ -458,6 +455,7 @@ export function SettingsPage() {
                     max={1.3}
                     step={0.05}
                     value={settings.speechPitch}
+                    aria-valuetext={`${settings.speechPitch.toFixed(2)}x`}
                     onChange={(e) =>
                       updateSettings({ speechPitch: Number.parseFloat(e.target.value) })
                     }
@@ -477,6 +475,7 @@ export function SettingsPage() {
                     max={1.0}
                     step={0.05}
                     value={settings.speechVolume}
+                    aria-valuetext={`${Math.round(settings.speechVolume * 100)} percent`}
                     onChange={(e) =>
                       updateSettings({ speechVolume: Number.parseFloat(e.target.value) })
                     }
@@ -546,7 +545,7 @@ export function SettingsPage() {
                   </p>
                   <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
                     <div>
-                      <dt className="text-slate-500 dark:text-slate-400">
+                      <dt className="text-slate-600 dark:text-slate-400">
                         {t('settings.diagBrowserVoices')}
                       </dt>
                       <dd className="font-medium text-slate-800 dark:text-slate-200 tabular-nums">
@@ -554,7 +553,7 @@ export function SettingsPage() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-500 dark:text-slate-400">
+                      <dt className="text-slate-600 dark:text-slate-400">
                         {t('settings.diagTamilVoices')}
                       </dt>
                       <dd className="font-medium text-slate-800 dark:text-slate-200">
@@ -566,7 +565,7 @@ export function SettingsPage() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-500 dark:text-slate-400">
+                      <dt className="text-slate-600 dark:text-slate-400">
                         {t('settings.diagServerTts')}
                       </dt>
                       <dd className="font-medium text-slate-800 dark:text-slate-200">
@@ -576,7 +575,7 @@ export function SettingsPage() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-slate-500 dark:text-slate-400">
+                      <dt className="text-slate-600 dark:text-slate-400">
                         {t('settings.diagActiveTier')}
                       </dt>
                       <dd className="font-medium text-slate-800 dark:text-slate-200">
@@ -669,7 +668,7 @@ export function SettingsPage() {
                         </option>
                       ))}
                     </select>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
                       {field.desc}
                     </p>
                   </div>
@@ -697,6 +696,7 @@ export function SettingsPage() {
                   max={90}
                   step={5}
                   value={settings.dailyGoalMinutes}
+                  aria-valuetext={`${settings.dailyGoalMinutes} minutes per day`}
                   onChange={(e) =>
                     updateSettings({ dailyGoalMinutes: Number.parseInt(e.target.value, 10) })
                   }
@@ -792,7 +792,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       Auto-Speak in Blint Mode
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       Read Blint tutor responses aloud automatically.
                     </p>
                   </div>
@@ -809,7 +809,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       Hands-Free Mode in Blint
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       Resume listening after each spoken Blint response when initiated by voice.
                     </p>
                   </div>
@@ -826,7 +826,7 @@ export function SettingsPage() {
                     <p className="text-sm font-medium text-slate-900 dark:text-white">
                       Hide Sidebar in Blint Focus View
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
                       Remove navigation chrome when entering Blint Mode for deeper concentration.
                     </p>
                   </div>
@@ -910,7 +910,7 @@ export function SettingsPage() {
                       <p className="text-sm font-medium text-slate-900 dark:text-white">
                         {item.title}
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">{item.desc}</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">{item.desc}</p>
                     </div>
                     <input
                       type="checkbox"
@@ -1039,6 +1039,8 @@ export function SettingsPage() {
       {/* Confirmation Dialog for Destructive Privacy Actions */}
       {confirmAction && (
         <div
+          ref={confirmDialogRef}
+          tabIndex={-1}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
           role="dialog"
           aria-modal="true"
@@ -1063,7 +1065,7 @@ export function SettingsPage() {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setConfirmAction(null)}
+                onClick={closeConfirmDialog}
                 className="min-h-[40px] cursor-pointer rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200"
               >
                 {t('common.cancel')}

@@ -172,9 +172,9 @@ export function GlobalVoiceAssistant() {
       return 'bg-sky-700 text-white border-sky-300 ring-4 ring-sky-500/20 hover:bg-sky-800';
     }
     if (globalVoiceState === 'error' || globalVoiceState === 'permission-denied') {
-      return 'bg-amber-600 text-white border-amber-300 ring-4 ring-amber-500/20 hover:bg-amber-700';
+      return 'bg-amber-700 text-white border-amber-300 ring-4 ring-amber-500/20 hover:bg-amber-800';
     }
-    return 'bg-teal-700 text-white border-teal-400 ring-4 ring-teal-600/20 hover:bg-teal-800 dark:bg-teal-600 dark:border-teal-400 dark:hover:bg-teal-500';
+    return 'bg-teal-700 text-white border-teal-400 ring-4 ring-teal-600/20 hover:bg-teal-800 dark:bg-teal-700 dark:border-teal-400 dark:hover:bg-teal-600';
   })();
 
   return (
@@ -193,7 +193,7 @@ export function GlobalVoiceAssistant() {
               <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                 {t('voice.assistantTitle')}
               </h2>
-              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="truncate text-[11px] text-slate-600 dark:text-slate-400">
                 {t('voice.micLabel')}: {micLang.name} · Alt+M · Esc
               </p>
             </div>
@@ -201,7 +201,7 @@ export function GlobalVoiceAssistant() {
               type="button"
               onClick={() => setPanelOpen(false)}
               aria-label={t('common.close')}
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -292,7 +292,7 @@ export function GlobalVoiceAssistant() {
               <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/70">
                 {(interimTranscript || lastTranscript) && (
                   <p className="text-slate-700 dark:text-slate-200">
-                    <span className="font-semibold text-slate-500 dark:text-slate-400">
+                    <span className="font-semibold text-slate-600 dark:text-slate-400">
                       {t('voice.liveTranscript')}:{' '}
                     </span>
                     “{interimTranscript || lastTranscript}”
@@ -397,13 +397,13 @@ export function GlobalVoiceAssistant() {
                 onChange={(e) => setTypedCommand(e.target.value)}
                 placeholder={t('voice.commandPlaceholder')}
                 disabled={isProcessingCommand}
-                className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-600 focus:border-teal-700 focus:bg-white focus-visible:ring-2 focus-visible:ring-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-400 dark:focus-visible:ring-teal-400"
               />
               <button
                 type="submit"
                 disabled={!typedCommand.trim() || isProcessingCommand}
                 aria-label={t('common.send')}
-                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-teal-600 dark:hover:bg-teal-500 shrink-0"
+                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-teal-700 dark:hover:bg-teal-600 shrink-0"
               >
                 <Send className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -411,7 +411,7 @@ export function GlobalVoiceAssistant() {
 
             {/* Context-Aware Clickable Example Commands from Voice Action Registry */}
             <div className="space-y-1.5 border-t border-slate-100 pt-3 dark:border-slate-800">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                 {t('voice.suggestedCommands', { page: t(PAGE_LABEL_KEYS[currentPage]) })}
               </p>
               <div className="flex flex-wrap gap-1.5">

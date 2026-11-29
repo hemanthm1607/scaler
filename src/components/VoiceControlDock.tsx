@@ -182,7 +182,7 @@ export function VoiceControlDock({
                 className={`inline-flex min-h-[50px] min-w-[168px] cursor-pointer select-none items-center justify-center gap-2.5 rounded-xl px-5 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-50 ${
                   isListening
                     ? 'bg-red-600 text-white hover:bg-red-700'
-                    : 'bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500'
+                    : 'bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-700 dark:hover:bg-teal-600'
                 }`}
               >
                 <Mic className="h-5 w-5" aria-hidden="true" />
@@ -198,7 +198,7 @@ export function VoiceControlDock({
                 className={`inline-flex min-h-[50px] min-w-[168px] cursor-pointer items-center justify-center gap-2.5 rounded-xl px-5 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 disabled:cursor-not-allowed disabled:opacity-50 ${
                   isListening
                     ? 'bg-red-600 text-white hover:bg-red-700'
-                    : 'bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500'
+                    : 'bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-700 dark:hover:bg-teal-600'
                 }`}
               >
                 {!voiceEnabled || !sttSupported ? (
@@ -256,7 +256,7 @@ export function VoiceControlDock({
 
               <div className="text-xs leading-tight">
                 <p className="font-semibold text-slate-900 dark:text-white">{stateDescription}</p>
-                <p className="mt-0.5 text-slate-500 dark:text-slate-400">
+                <p className="mt-0.5 text-slate-600 dark:text-slate-400">
                   {t('voice.micLabel')}: {activeMicLang.name} ·{' '}
                   {isPushToTalk ? t('voice.pushToTalk') : t('voice.tapToSpeak')}
                 </p>
@@ -328,7 +328,7 @@ export function VoiceControlDock({
             placeholder={t('tutor.inputPlaceholder')}
             disabled={isLoading}
             maxLength={2000}
-            className="min-h-[44px] flex-1 rounded-lg border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:placeholder:text-slate-400 dark:focus:border-teal-500 dark:focus:bg-slate-800"
+            className="min-h-[44px] flex-1 rounded-lg border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-600 focus:border-teal-700 focus:bg-white focus-visible:ring-2 focus-visible:ring-teal-700 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:placeholder:text-slate-400 dark:focus:border-teal-500 dark:focus:bg-slate-800 dark:focus-visible:ring-teal-400"
           />
           <button
             type="submit"

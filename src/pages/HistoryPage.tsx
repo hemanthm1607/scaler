@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Bookmark,
@@ -16,6 +16,7 @@ import {
   LANGUAGE_OPTIONS,
   SUBJECT_OPTIONS,
 } from '../data/languages';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useI18n } from '../i18n/useI18n';
 import { exportConversationAsMarkdown } from '../store/storage';
 import type { SubjectId } from '../types/tutor';
@@ -62,14 +63,9 @@ export function HistoryPage() {
     );
   }, [conversations, langFilter, onlyBookmarked, query, sortOrder, subjectFilter]);
 
-  useEffect(() => {
-    if (!confirmClearAll) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setConfirmClearAll(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmClearAll]);
+  const clearDialogRef = useRef<HTMLDivElement | null>(null);
+  const closeClearDialog = useCallback(() => setConfirmClearAll(false), []);
+  useDialogFocusTrap(confirmClearAll, clearDialogRef, closeClearDialog);
 
   const startRename = (id: string, currentTitle: string) => {
     setEditingId(id);
@@ -124,7 +120,7 @@ export function HistoryPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('history.searchPlaceholder')}
-            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50/70 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50/70 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-600 focus:border-teal-700 focus:bg-white focus-visible:ring-2 focus-visible:ring-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-400 dark:focus-visible:ring-teal-400"
           />
         </div>
 
@@ -255,7 +251,7 @@ export function HistoryPage() {
                     </h2>
                   )}
 
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
                     {conv.modeContext === 'blint' ? t('nav.blint') : t('nav.tutor')} · {langObj.name} ·{' '}
                     {getSubjectLabel(conv.subject)} ·{' '}
                     {t('history.messagesCount', { count: conv.messages.length })} ·{' '}
@@ -287,7 +283,7 @@ export function HistoryPage() {
                     className={`inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
                       conv.bookmarked
                         ? 'border-teal-600 bg-teal-50 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300'
-                        : 'border-slate-200 text-slate-500 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400'
+                        : 'border-slate-200 text-slate-600 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400'
                     }`}
                   >
                     <Bookmark
@@ -300,7 +296,7 @@ export function HistoryPage() {
                     type="button"
                     onClick={() => startRename(conv.id, conv.title)}
                     aria-label="Rename conversation"
-                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400"
+                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400"
                   >
                     <Pencil className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -312,7 +308,7 @@ export function HistoryPage() {
                       showToast('Conversation exported as Markdown.', 'success');
                     }}
                     aria-label="Export conversation"
-                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400"
+                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400"
                   >
                     <Download className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -321,7 +317,7 @@ export function HistoryPage() {
                     type="button"
                     onClick={() => deleteConversation(conv.id)}
                     aria-label="Delete conversation"
-                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-red-300 hover:text-red-600 dark:border-slate-700 dark:text-slate-400"
+                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-red-300 hover:text-red-600 dark:border-slate-700 dark:text-slate-400"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -334,6 +330,8 @@ export function HistoryPage() {
 
       {confirmClearAll && (
         <div
+          ref={clearDialogRef}
+          tabIndex={-1}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
           role="dialog"
           aria-modal="true"
@@ -352,7 +350,7 @@ export function HistoryPage() {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setConfirmClearAll(false)}
+                onClick={closeClearDialog}
                 className="min-h-[40px] cursor-pointer rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200"
               >
                 {t('common.cancel')}

@@ -1,14 +1,44 @@
+import { lazy, Suspense } from 'react';
 import { AppShell } from './components/AppShell';
 import { AppProvider, useApp } from './context/AppContext';
 import { VoiceAssistantProvider } from './context/VoiceAssistantContext';
-import { BlintModePage } from './pages/BlintModePage';
-import { ExplorePage } from './pages/ExplorePage';
-import { HistoryPage } from './pages/HistoryPage';
 import { HomePage } from './pages/HomePage';
-import { LanguageLearningPage } from './pages/LanguageLearningPage';
-import { MyLearningPage } from './pages/MyLearningPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { TutorPage } from './pages/TutorPage';
+
+const TutorPage = lazy(() =>
+  import('./pages/TutorPage').then((m) => ({ default: m.TutorPage }))
+);
+const BlintModePage = lazy(() =>
+  import('./pages/BlintModePage').then((m) => ({ default: m.BlintModePage }))
+);
+const ExplorePage = lazy(() =>
+  import('./pages/ExplorePage').then((m) => ({ default: m.ExplorePage }))
+);
+const LanguageLearningPage = lazy(() =>
+  import('./pages/LanguageLearningPage').then((m) => ({
+    default: m.LanguageLearningPage,
+  }))
+);
+const MyLearningPage = lazy(() =>
+  import('./pages/MyLearningPage').then((m) => ({ default: m.MyLearningPage }))
+);
+const HistoryPage = lazy(() =>
+  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+
+function PageLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex flex-1 items-center justify-center p-8 text-sm font-medium text-slate-600 dark:text-slate-300"
+    >
+      Loading view…
+    </div>
+  );
+}
 
 function ActivePageView() {
   const { currentPage } = useApp();
@@ -40,7 +70,9 @@ export default function App() {
     <AppProvider>
       <VoiceAssistantProvider>
         <AppShell>
-          <ActivePageView />
+          <Suspense fallback={<PageLoadingFallback />}>
+            <ActivePageView />
+          </Suspense>
         </AppShell>
       </VoiceAssistantProvider>
     </AppProvider>
