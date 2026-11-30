@@ -189,7 +189,12 @@ export interface AppContextValue {
   deleteGoal: (goalId: string) => void;
   saveConcept: (concept: Omit<SavedConcept, 'id' | 'savedAt'>) => void;
   removeConcept: (conceptId: string) => void;
-  recordQuizResult: (subject: SubjectId, topicTitle: string, correctCount: number) => void;
+  recordQuizResult: (
+    subject: SubjectId,
+    topicTitle: string,
+    correctCount: number,
+    totalQuestions?: number
+  ) => void;
   recordPhrasePracticed: (languageCode: string) => void;
   resetLearningProgress: () => void;
   toasts: ToastItem[];
@@ -266,6 +271,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     finished: quizFinished,
   };
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isSendingRef = useRef<boolean>(false);
+  const lastSubmittedPromptRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
 
   const showToast = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
     const id = createId('toast');
@@ -460,6 +467,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       abortControllerRef.current?.abort();
       setActiveConversationId(null);
       setTutorError(null);
+      isSendingRef.current = false;
       setIsSending(false);
       if (subject) {
         setActiveSubject(subject);
@@ -511,7 +519,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
       preferredModeOverride,
     }: SendMessageOptions): Promise<ChatMessage | null> => {
       const trimmed = message.trim();
-      if (!trimmed || isSending) return null;
+      if (!trimmed || isSendingRef.current || isSending) return null;
+
+      // Debounce accidental rapid double-submits of the exact same prompt (e.g., double-click or echo)
+      const dedupeKey = `${modeContext}|${trimmed.toLowerCase()}`;
+      const nowMs = Date.now();
+      if (
+        !preferredModeOverride &&
+        lastSubmittedPromptRef.current.key === dedupeKey &&
+        nowMs - lastSubmittedPromptRef.current.at < 1500
+      ) {
+        return null;
+      }
+      lastSubmittedPromptRef.current = { key: dedupeKey, at: nowMs };
+      isSendingRef.current = true;
 
       setTutorError(null);
       setTutorErrorMeta(null);
@@ -757,6 +778,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         return null;
       } finally {
+        isSendingRef.current = false;
         setIsSending(false);
       }
     },
@@ -892,8 +914,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const recordQuizResult = useCallback(
-    (subject: SubjectId, topicTitle: string, correctCount: number) => {
+    (
+      subject: SubjectId,
+      topicTitle: string,
+      correctCount: number,
+      totalQuestions?: number
+    ) => {
       const today = getTodayDateKey();
+      const safeQuestions =
+        typeof totalQuestions === 'number' && Number.isFinite(totalQuestions) && totalQuestions > 0
+          ? Math.floor(totalQuestions)
+          : 0;
       setLearningProgress((prev) => {
         const nextTopics = prev.topicsExplored.includes(topicTitle)
           ? prev.topicsExplored
@@ -909,6 +940,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           subjectCounts: nextSubjectCounts,
           quizzesCompleted: prev.quizzesCompleted + 1,
           quizCorrectTotal: prev.quizCorrectTotal + correctCount,
+          quizQuestionsTotal: (prev.quizQuestionsTotal ?? 0) + safeQuestions,
         };
       });
     },
@@ -988,7 +1020,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       };
     }
     setQuizFinished(true);
-    recordQuizResult(topic.subject, topic.title, correct);
+    recordQuizResult(topic.subject, topic.title, correct, topic.quiz.length);
     const score = `${correct} out of ${topic.quiz.length}`;
     showToast(`Quiz finished: ${correct}/${topic.quiz.length} correct.`, 'success');
     return { hasNext: false, finishedScore: score };

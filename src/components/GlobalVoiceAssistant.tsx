@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   AudioWaveform,
+  BookOpen,
   Check,
   Loader2,
   Mic,
@@ -38,6 +39,7 @@ export function GlobalVoiceAssistant() {
   const { t } = useI18n();
   const {
     sttSupported,
+    ttsSupported,
     globalVoiceState,
     isListening,
     isSpeaking,
@@ -49,6 +51,13 @@ export function GlobalVoiceAssistant() {
     lastSpokenFeedback,
     voiceNotice,
     voiceWarning,
+    pageReadingStatus,
+    pageReadingProgress,
+    readingAnnouncement,
+    readCurrentPage,
+    pausePageReading,
+    resumePageReading,
+    stopPageReading,
     panelOpen,
     setPanelOpen,
     pendingConfirmation,
@@ -65,6 +74,8 @@ export function GlobalVoiceAssistant() {
   } = useGlobalVoice();
 
   const [typedCommand, setTypedCommand] = useState('');
+  const isPageReadingActive =
+    pageReadingStatus === 'reading' || pageReadingStatus === 'paused';
 
   const handsFreeActive =
     currentPage === 'blint' ? settings.blintHandsFree : settings.handsFreeMode;
@@ -179,12 +190,24 @@ export function GlobalVoiceAssistant() {
 
   return (
     <>
+      {/* Screen-reader polite status announcer for page reading state transitions (does not collide with TTS) */}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-page-reader-ignore="true"
+        className="sr-only"
+      >
+        {readingAnnouncement}
+      </div>
+
       {/* Expandable Global Voice Assistant Panel (floating on desktop, compact bottom sheet on mobile) */}
       {panelOpen && (
         <section
           role="dialog"
           aria-modal="false"
           aria-label={t('voice.assistantTitle')}
+          data-page-reader-ignore="true"
           className="fixed inset-x-3 bottom-20 z-50 mx-auto w-auto max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl sm:inset-x-auto sm:right-6 sm:bottom-24 sm:w-[390px] dark:border-slate-700 dark:bg-slate-900"
         >
           {/* Header */}
@@ -194,7 +217,7 @@ export function GlobalVoiceAssistant() {
                 {t('voice.assistantTitle')}
               </h2>
               <p className="truncate text-[11px] text-slate-600 dark:text-slate-400">
-                {t('voice.micLabel')}: {micLang.name} · Alt+M · Esc
+                {t('voice.micLabel')}: {micLang.name} · Alt+M · Alt+R · Esc
               </p>
             </div>
             <button
@@ -334,7 +357,57 @@ export function GlobalVoiceAssistant() {
 
             {/* Quick Voice Transport Controls */}
             <div className="flex flex-wrap items-center gap-2">
-              {(isSpeaking || isListening) && (
+              {!isPageReadingActive ? (
+                <button
+                  type="button"
+                  onClick={() => readCurrentPage()}
+                  disabled={!settings.voiceEnabled || !ttsSupported}
+                  aria-label={t('voice.readPageAria')}
+                  aria-pressed={false}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-teal-700 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap"
+                >
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t('voice.readPage')}</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={
+                      pageReadingStatus === 'paused' ? resumePageReading : pausePageReading
+                    }
+                    aria-label={
+                      pageReadingStatus === 'paused'
+                        ? t('voice.resumeReading')
+                        : t('voice.pauseReading')
+                    }
+                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 whitespace-nowrap"
+                  >
+                    {pageReadingStatus === 'paused' ? (
+                      <>
+                        <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t('voice.resumeReading')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t('voice.pauseReading')}</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopPageReading}
+                    aria-label={t('voice.stopReading')}
+                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/50 dark:text-red-300 whitespace-nowrap"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    <span>{t('voice.stopReading')}</span>
+                  </button>
+                </>
+              )}
+
+              {(isSpeaking || isListening) && !isPageReadingActive && (
                 <button
                   type="button"
                   onClick={() => {
@@ -348,7 +421,7 @@ export function GlobalVoiceAssistant() {
                 </button>
               )}
 
-              {isSpeaking && (
+              {isSpeaking && !isPageReadingActive && (
                 <button
                   type="button"
                   onClick={isPaused ? resumeSpeaking : pauseSpeaking}
@@ -432,8 +505,79 @@ export function GlobalVoiceAssistant() {
         </section>
       )}
 
-      {/* Prominent Persistent Global Floating Voice Assistant Button (visible on all 8 pages) */}
-      <div className={`fixed z-40 flex items-center gap-2 ${floatingPositionClass}`}>
+      {/* Prominent Persistent Global Floating Voice & Read This Page Controls (visible on all 8 pages) */}
+      <div
+        data-page-reader-ignore="true"
+        className={`fixed z-40 flex items-center gap-2 ${floatingPositionClass}`}
+      >
+        {isPageReadingActive ? (
+          <div
+            role="group"
+            aria-label={t('voice.readPage')}
+            className="inline-flex min-h-[54px] items-center gap-1.5 rounded-full border-2 border-teal-700 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow-xl dark:border-teal-400 dark:bg-slate-900 dark:text-white"
+          >
+            <span className="hidden sm:inline px-1.5 text-teal-800 dark:text-teal-300 whitespace-nowrap">
+              {pageReadingStatus === 'paused'
+                ? t('voice.readingPaused')
+                : pageReadingProgress
+                  ? `${t('voice.readingPage')} ${pageReadingProgress.current}/${pageReadingProgress.total}`
+                  : t('voice.readingPage')}
+            </span>
+            <button
+              type="button"
+              onClick={
+                pageReadingStatus === 'paused' ? resumePageReading : pausePageReading
+              }
+              aria-label={
+                pageReadingStatus === 'paused'
+                  ? t('voice.resumeReading')
+                  : t('voice.pauseReading')
+              }
+              title={
+                pageReadingStatus === 'paused'
+                  ? t('voice.resumeReading')
+                  : t('voice.pauseReading')
+              }
+              className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-full border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700"
+            >
+              {pageReadingStatus === 'paused' ? (
+                <>
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t('common.resume')}</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t('common.pause')}</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={stopPageReading}
+              aria-label={t('voice.stopReading')}
+              title={`${t('voice.stopReading')} — Esc`}
+              className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-full bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+            >
+              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+              <span>{t('common.stop')}</span>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => readCurrentPage()}
+            disabled={!settings.voiceEnabled || !ttsSupported}
+            aria-label={t('voice.readPageAria')}
+            aria-pressed={false}
+            title={`${t('voice.readPage')} — Alt+R`}
+            className="inline-flex min-h-[54px] cursor-pointer items-center gap-2 rounded-full border-2 border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 shadow-xl transition-colors hover:border-teal-700 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-white dark:hover:border-teal-400 dark:hover:text-teal-300 whitespace-nowrap"
+          >
+            <BookOpen className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+            <span className="hidden sm:inline">{t('voice.readPage')}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={handleFloatingButtonClick}

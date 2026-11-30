@@ -73,6 +73,8 @@ interface TestHarness {
     stopSpeakingCount: number;
     pauseCount: number;
     resumeCount: number;
+    isPaused: boolean;
+    isReadingPage: boolean;
     startListeningCount: number;
     stopListeningCount: number;
     testVoiceCalls: string[];
@@ -215,6 +217,8 @@ function createHarness(options?: {
     stopSpeakingCount: 0,
     pauseCount: 0,
     resumeCount: 0,
+    isPaused: false,
+    isReadingPage: false,
     startListeningCount: 0,
     stopListeningCount: 0,
     testVoiceCalls: [],
@@ -262,12 +266,16 @@ function createHarness(options?: {
     },
     stopSpeaking: () => {
       state.stopSpeakingCount += 1;
+      state.isPaused = false;
+      state.isReadingPage = false;
     },
     pauseSpeaking: () => {
       state.pauseCount += 1;
+      state.isPaused = true;
     },
     resumeSpeaking: () => {
       state.resumeCount += 1;
+      state.isPaused = false;
     },
     startListening: () => {
       state.startListeningCount += 1;
@@ -482,6 +490,8 @@ function createHarness(options?: {
     lastAssistantLanguage: state.lastAssistantLanguage,
     blintTranscriptOpen: state.blintTranscriptOpen,
     activeLanguageTab: state.languageTab,
+    isPaused: state.isPaused,
+    isReadingPage: state.isReadingPage,
   });
 
   const engine = new VoiceCommandEngine(options?.dedupeWindowMs ?? 0);
@@ -1531,6 +1541,138 @@ describe('Speak2Learn v2.2 — Universal Voice Command Engine & Hardening', () =
     }
     assert.ok(h.state.settings.speechVolume > 0.8);
   });
+
+  it('31. executes Read This Page and Pause/Continue/Stop reading commands in English, Tamil, and Tanglish', async () => {
+    const h = createHarness({ initialPage: 'explore' });
+    let readPageCalls = 0;
+    h.deps.readCurrentPage = () => {
+      readPageCalls += 1;
+      h.state.isReadingPage = true;
+      return { started: true, segmentCount: 9, scope: 'main' };
+    };
+
+    const commands = [
+      'Read this page',
+      'What is on this page?',
+      'Indha page ah padichu sollu',
+      'Inga enna irukku?',
+      'இந்தப் பக்கத்தைப் படி',
+    ];
+
+    for (const cmd of commands) {
+      const res = await h.run(cmd);
+      assert.equal(res.result.executed, true, `Expected "${cmd}" to execute read_page`);
+      assert.equal(res.command.intents[0]?.category, 'audio');
+      if (res.command.intents[0]?.category === 'audio') {
+        assert.equal(res.command.intents[0].action.type, 'read_page');
+      }
+    }
+    assert.equal(readPageCalls, commands.length);
+
+    await h.run('Pause reading');
+    assert.equal(h.state.pauseCount, 1);
+
+    await h.run('Continue');
+    assert.equal(h.state.resumeCount, 1);
+
+    await h.run('Stop reading');
+    assert.equal(h.state.stopSpeakingCount, 1);
+  });
+
+  it('32. responds accurately to natural English, Tamil, and Tanglish "What is my progress?" queries using real data only', async () => {
+    const h = createHarness({ initialPage: 'home' });
+    h.state.progress.quizQuestionsTotal = 10;
+
+    const queries = [
+      'What is my progress?',
+      'How much have I learned?',
+      'How am I doing?',
+      'How much have I completed?',
+      'Enna progress?',
+      'Naan evlo complete pannirukken?',
+      'En learning progress sollu',
+      'Naan evlo kathukitten?',
+      'En performance epdi irukku?',
+    ];
+
+    for (const q of queries) {
+      const res = await h.run(q);
+      assert.equal(res.result.executed, true, `Expected "${q}" to execute report_progress`);
+      assert.equal(res.command.intents[0]?.category, 'progress');
+      const spoken = res.result.spokenResponse ?? '';
+      // Must cite actual persisted numbers (42 minutes, 3 quizzes, 8 out of 10 -> 80% accuracy), never invented figures
+      assert.ok(
+        spoken.includes('42') && spoken.includes('80%'),
+        `Expected real progress numbers in spoken report for "${q}", got: ${spoken}`
+      );
+      // Should NOT trigger tutor API calls for progress queries
+      assert.equal(h.state.tutorCalls.length, 0);
+    }
+
+    // "Show my learning progress" navigates to My Learning AND speaks the real report
+    const showRes = await h.run('Show my learning progress');
+    assert.equal(showRes.result.executed, true);
+    assert.equal(h.state.page, 'learning');
+    assert.ok((showRes.result.spokenResponse ?? '').includes('42'));
+  });
+
+  it('33. understands natural Tanglish & casual phrasing without memorizing exact commands', async () => {
+    const h = createHarness({ initialPage: 'tutor' });
+
+    const r1 = await h.run('Enakku Tamil la sollu');
+    assert.equal(r1.result.executed, true);
+    assert.equal(h.state.settings.explanationLanguage, 'ta-IN');
+
+    const r2 = await h.run('English-ku maathidu');
+    assert.equal(r2.result.executed, true);
+    assert.equal(h.state.settings.explanationLanguage, 'en-US');
+
+    const r3 = await h.run('Tamil-ku maathidu');
+    assert.equal(r3.result.executed, true);
+    assert.equal(h.state.settings.explanationLanguage, 'ta-IN');
+
+    const callsBefore = h.state.tutorCalls.length;
+    const r4 = await h.run('Konjam simple ah explain pannu');
+    assert.equal(r4.result.executed, true);
+    assert.equal(h.state.tutorCalls.length, callsBefore + 1);
+
+    const spokenBefore = h.state.spokenLog.length;
+    const r5 = await h.run('Thirumba sollu');
+    assert.equal(r5.result.executed, true);
+    assert.equal(h.state.spokenLog.length, spokenBefore + 1);
+  });
+
+  it('34. protects API quota by never invoking AI fallback on known commands and calling it once only on ambiguous unresolved speech', async () => {
+    const h = createHarness({ initialPage: 'home' });
+    let aiFallbackCalls = 0;
+    h.deps.interpretAmbiguousCommand = async (transcript) => {
+      aiFallbackCalls += 1;
+      if (/check where i stand/i.test(transcript)) {
+        return {
+          category: 'progress',
+          action: { type: 'report_progress' },
+          confidence: 0.9,
+          priority: 5,
+          rawSegment: transcript,
+        };
+      }
+      return null;
+    };
+
+    // Known local commands MUST incur 0 AI fallback calls
+    await h.run('Open Settings');
+    await h.run('What is my progress?');
+    await h.run('Read this page');
+    await h.run('Stop');
+    assert.equal(aiFallbackCalls, 0);
+
+    // Genuinely novel phrasing outside local regexes invokes AI fallback once and executes cleanly
+    const novel = await h.run('Hey buddy check where I stand right now');
+    assert.equal(aiFallbackCalls, 1);
+    assert.equal(novel.result.executed, true);
+    assert.ok((novel.result.spokenResponse ?? '').includes('42'));
+  });
 });
+
 
 

@@ -77,6 +77,7 @@ export type AudioAction =
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'repeat' }
+  | { type: 'read_page' }
   | { type: 'mute' }
   | { type: 'unmute' }
   | { type: 'hands_free'; enabled: boolean };
@@ -105,6 +106,7 @@ export type LanguageLearningAction =
 
 export type ProgressAction =
   | { type: 'show_overview' }
+  | { type: 'report_progress'; responseLanguage?: string }
   | { type: 'query_streak' }
   | { type: 'query_time' }
   | { type: 'query_lessons' }
@@ -202,6 +204,8 @@ export interface VoiceContextSnapshot {
   lastAssistantLanguage: string;
   blintTranscriptOpen: boolean;
   activeLanguageTab: LanguagePracticeTab;
+  isReadingPage?: boolean;
+  isPaused?: boolean;
 }
 
 export interface VoiceCommandResult {

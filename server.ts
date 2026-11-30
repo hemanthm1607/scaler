@@ -13,7 +13,12 @@ import {
   type HistoryTurn,
   type TutorRequestInput,
 } from './server/demoTutor.ts';
-import { generateLiveGeminiReply, isGeminiConfigured } from './server/geminiTutor.ts';
+import {
+  GeminiUpstreamError,
+  generateLiveGeminiReply,
+  interpretAmbiguousVoiceCommand,
+  isGeminiConfigured,
+} from './server/geminiTutor.ts';
 import {
   isOneOf,
   isValidLanguageCode,
@@ -30,6 +35,7 @@ import {
 } from './server/languages.ts';
 
 import {
+  getCachedServerSpeech,
   getServerTtsProviderInfo,
   synthesizeServerSpeech,
   validateTtsPayload,
@@ -73,8 +79,9 @@ function createRateLimiter(options: { windowMs: number; maxRequests: number }) {
       const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
       res.setHeader('Retry-After', String(retryAfterSec));
       res.status(429).json({
-        error: 'Too many requests. Please wait a moment and try again.',
+        error: `Too many requests. Please wait about ${retryAfterSec} seconds and try again.`,
         code: 'RATE_LIMITED',
+        retryAfterSec,
       });
       return;
     }
@@ -230,6 +237,7 @@ function validateTutorPayload(body: unknown): {
 export interface CreateAppOptions {
   tutorRateLimitPerMin?: number;
   ttsRateLimitPerMin?: number;
+  interpretRateLimitPerMin?: number;
 }
 
 export function createApp(options?: CreateAppOptions): Express {
@@ -296,7 +304,17 @@ export function createApp(options?: CreateAppOptions): Express {
 
   const ttsRateLimiter = createRateLimiter({
     windowMs: 60_000,
-    maxRequests: options?.ttsRateLimitPerMin ?? 30,
+    maxRequests: options?.ttsRateLimitPerMin ?? 60,
+  });
+
+  const ttsBurstGuard = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: Math.max(240, (options?.ttsRateLimitPerMin ?? 60) * 4),
+  });
+
+  const interpretRateLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: options?.interpretRateLimitPerMin ?? 20,
   });
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -335,7 +353,7 @@ export function createApp(options?: CreateAppOptions): Express {
     });
   });
 
-  app.post('/api/tts', ttsRateLimiter, async (req: Request, res: Response) => {
+  app.post('/api/tts', ttsBurstGuard, async (req: Request, res: Response, next: NextFunction) => {
     const validated = validateTtsPayload(req.body);
     if (!validated.data) {
       res.status(400).json({
@@ -346,23 +364,48 @@ export function createApp(options?: CreateAppOptions): Express {
       return;
     }
 
-    const result = await synthesizeServerSpeech(validated.data);
-    if (!result.ok) {
-      res.status(result.status).json({
-        error: result.error,
-        code: result.code,
-        available: result.available,
+    // Serve in-memory cached audio immediately without consuming synthesis quota
+    const cachedHit = getCachedServerSpeech(validated.data);
+    if (cachedHit) {
+      res.status(200).json({
+        audioBase64: cachedHit.audioBase64,
+        mimeType: cachedHit.mimeType,
+        provider: cachedHit.provider,
+        languageCode: cachedHit.languageCode,
+        voiceName: cachedHit.voiceName,
+        cached: true,
       });
       return;
     }
 
-    res.status(200).json({
-      audioBase64: result.audioBase64,
-      mimeType: result.mimeType,
-      provider: result.provider,
-      languageCode: result.languageCode,
-      voiceName: result.voiceName,
-      cached: result.cached,
+    // Enforce synthesis rate limit only on cache misses
+    ttsRateLimiter(req, res, async () => {
+      try {
+        const result = await synthesizeServerSpeech(validated.data!);
+        if (!result.ok) {
+          if (result.status === 429) {
+            res.setHeader('Retry-After', String(result.retryAfterSec ?? 15));
+          }
+          res.status(result.status).json({
+            error: result.error,
+            code: result.code,
+            available: result.available,
+            ...(result.retryAfterSec ? { retryAfterSec: result.retryAfterSec } : {}),
+          });
+          return;
+        }
+
+        res.status(200).json({
+          audioBase64: result.audioBase64,
+          mimeType: result.mimeType,
+          provider: result.provider,
+          languageCode: result.languageCode,
+          voiceName: result.voiceName,
+          cached: result.cached,
+        });
+      } catch (err) {
+        next(err);
+      }
     });
   });
 
@@ -424,11 +467,77 @@ export function createApp(options?: CreateAppOptions): Express {
               ? 'The live AI service is temporarily unavailable. Please try again shortly.'
               : 'The live AI service could not respond right now. Please try again in a moment.';
 
+      if (status === 429) {
+        const retryAfter =
+          error instanceof GeminiUpstreamError && error.retryAfterSeconds
+            ? error.retryAfterSeconds
+            : 15;
+        res.setHeader('Retry-After', String(retryAfter));
+      }
+
       res.status(status).json({
         error: userMessage,
         code,
         mode: 'live',
       });
+    }
+  });
+
+  app.post('/api/voice/interpret', interpretRateLimiter, async (req: Request, res: Response) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      res.status(400).json({ error: 'Invalid interpret request.', code: 'BAD_REQUEST' });
+      return;
+    }
+    const record = body as Record<string, unknown>;
+    const transcript = typeof record.transcript === 'string' ? record.transcript.trim() : '';
+    if (!transcript || transcript.length > 400) {
+      res.status(400).json({
+        error: 'Transcript must be between 1 and 400 characters.',
+        code: 'BAD_REQUEST',
+      });
+      return;
+    }
+
+    if (!isGeminiConfigured()) {
+      res.status(200).json({ available: false, intent: null });
+      return;
+    }
+
+    const currentPage =
+      typeof record.currentPage === 'string' ? record.currentPage.slice(0, 32) : 'home';
+    const interfaceLanguage =
+      typeof record.interfaceLanguage === 'string' && isValidLanguageCode(record.interfaceLanguage)
+        ? record.interfaceLanguage
+        : 'en-US';
+    const explanationLanguage =
+      typeof record.explanationLanguage === 'string' &&
+      isValidLanguageCode(record.explanationLanguage)
+        ? record.explanationLanguage
+        : 'en-US';
+
+    try {
+      const { intent, cached } = await interpretAmbiguousVoiceCommand({
+        transcript,
+        currentPage,
+        interfaceLanguage,
+        explanationLanguage,
+        hasActiveConversation: Boolean(record.hasActiveConversation),
+        isReadingPage: Boolean(record.isReadingPage),
+      });
+      res.status(200).json({ available: true, intent, cached });
+    } catch (error: unknown) {
+      const rawMessage = error instanceof Error ? error.message : 'Unknown error';
+      const isQuotaError = /429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(rawMessage);
+      if (isQuotaError) {
+        res.setHeader('Retry-After', '15');
+        res.status(429).json({
+          error: 'Voice interpretation is temporarily rate-limited. Built-in voice commands remain available.',
+          code: 'RATE_LIMITED',
+        });
+        return;
+      }
+      res.status(200).json({ available: true, intent: null });
     }
   });
 

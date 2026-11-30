@@ -11,6 +11,7 @@ import type {
   TutorModeContext,
 } from '../types/tutor.ts';
 import { resolveVoiceCommand, VOICE_LANGUAGE_ALIASES, VOICE_SUBJECT_ALIASES } from './intentResolver.ts';
+import { buildProgressReport } from './progressReporter.ts';
 import type {
   AudioAction,
   BlintAction,
@@ -50,6 +51,16 @@ export interface CommandExecutorDeps {
     messageId?: string,
     options?: { resumeHandsFreeAfter?: boolean }
   ) => void;
+  readCurrentPage?: () => {
+    started: boolean;
+    segmentCount: number;
+    scope?: string;
+    reason?: string;
+  };
+  interpretAmbiguousCommand?: (
+    transcript: string,
+    context: VoiceContextSnapshot
+  ) => Promise<VoiceIntent | null>;
   testVoice: (langCode: string) => void;
   hasNativeVoiceFor: (langCode: string) => boolean;
   selectVoiceByGender: (gender: 'female' | 'male', langCode: string) => {
@@ -208,6 +219,33 @@ export function handleAudioCommand(
         spokenResponse: 'There is no recent response to repeat yet.',
         speakConfirm: true,
       };
+    case 'read_page': {
+      if (!deps.readCurrentPage) {
+        return {
+          executed: false,
+          statusLabel: 'Page reading is unavailable right now.',
+          spokenResponse: 'Page reading is not available in this view right now.',
+          speakConfirm: true,
+        };
+      }
+      const outcome = deps.readCurrentPage();
+      if (!outcome.started) {
+        const msg =
+          outcome.reason ?? 'No readable content was found on this page.';
+        return {
+          executed: false,
+          statusLabel: msg,
+          spokenResponse: msg,
+          speakConfirm: true,
+        };
+      }
+      return {
+        executed: true,
+        statusLabel: `Reading ${outcome.scope === 'dialog' ? 'active dialog' : 'this page'} (${outcome.segmentCount} sections).`,
+        speakConfirm: false,
+        skipPostReplySpeech: true,
+      };
+    }
     case 'mute':
       deps.stopSpeaking(false);
       deps.updateSettings({ autoSpeak: false, blintAutoSpeak: false });
@@ -1010,8 +1048,37 @@ export function handleProgressCommand(
     case 'show_overview': {
       deps.navigate('learning');
       const streak = deps.computeStreakDays(learningProgress.activeDates);
-      const msg = `Opening My Learning. You have ${conversations.length} saved sessions, ${learningProgress.topicsExplored.length} topics explored, and a ${streak}-day streak.`;
-      return { executed: true, statusLabel: 'Opening My Learning.', spokenResponse: msg, speakConfirm: true };
+      const report = buildProgressReport({
+        learningProgress,
+        conversations,
+        settings: context.settings,
+        streakDays: streak,
+        responseLanguage: context.settings.interfaceLanguage,
+      });
+      return {
+        executed: true,
+        statusLabel: 'Opening My Learning.',
+        spokenResponse: `Opening My Learning. ${report.spokenResponse}`,
+        spokenLanguageCode: report.spokenLanguageCode,
+        speakConfirm: true,
+      };
+    }
+    case 'report_progress': {
+      const streak = deps.computeStreakDays(learningProgress.activeDates);
+      const report = buildProgressReport({
+        learningProgress,
+        conversations,
+        settings: context.settings,
+        streakDays: streak,
+        responseLanguage: action.responseLanguage ?? context.settings.interfaceLanguage,
+      });
+      return {
+        executed: true,
+        statusLabel: report.statusLabel,
+        spokenResponse: report.spokenResponse,
+        spokenLanguageCode: report.spokenLanguageCode,
+        speakConfirm: true,
+      };
     }
     case 'query_streak': {
       const streak = deps.computeStreakDays(learningProgress.activeDates);
@@ -1434,7 +1501,38 @@ export class VoiceCommandEngine {
         statusLabel: 'Ready',
       };
 
-      for (const intent of command.intents) {
+      let activeIntents = command.intents;
+
+      // Quota-safe AI fallback: ONLY invoke when local deterministic parser could not resolve
+      // a single non-contradictory, non-language-clarification utterance.
+      if (
+        activeIntents.length === 1 &&
+        !command.hasContradiction &&
+        deps.interpretAmbiguousCommand
+      ) {
+        const lone = activeIntents[0];
+        const isGenericUnresolved =
+          lone.category === 'unknown' ||
+          (lone.category === 'clarification' &&
+            lone.confidence <= 0.5 &&
+            !lone.ambiguousLanguageCode);
+
+        if (isGenericUnresolved && command.normalizedTranscript.length >= 3) {
+          try {
+            const interpreted = await deps.interpretAmbiguousCommand(
+              command.normalizedTranscript,
+              latestContext
+            );
+            if (interpreted && interpreted.category !== 'unknown') {
+              activeIntents = [interpreted];
+            }
+          } catch {
+            // Silently fall back to deterministic clarification if AI interpreter is unavailable or rate-limited
+          }
+        }
+      }
+
+      for (const intent of activeIntents) {
         const stepResult = await this.executeSingleIntent(intent, latestContext, deps);
         finalResult = stepResult;
 

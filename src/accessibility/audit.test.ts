@@ -160,3 +160,24 @@ test('All modal dialogs use focus traps and UI avoids low-contrast white-on-teal
     );
   }
 });
+
+test('Read This Page controls provide accessible names, Pause/Resume/Stop states, aria-live updates, reader exclusion, and Alt+R/Escape shortcuts', () => {
+  const assistantUi = fs.readFileSync(
+    path.join(ROOT, 'src/components/GlobalVoiceAssistant.tsx'),
+    'utf8'
+  );
+  assert.match(assistantUi, /data-page-reader-ignore="true"/);
+  assert.match(assistantUi, /voice\.readPageAria/);
+  assert.match(assistantUi, /voice\.pauseReading/);
+  assert.match(assistantUi, /voice\.resumeReading/);
+  assert.match(assistantUi, /voice\.stopReading/);
+  assert.match(assistantUi, /aria-live="polite"/);
+
+  const voiceCtx = fs.readFileSync(
+    path.join(ROOT, 'src/context/VoiceAssistantContext.tsx'),
+    'utf8'
+  );
+  assert.match(voiceCtx, /event\.altKey\s*&&\s*event\.key\.toLowerCase\(\)\s*===\s*'r'/);
+  assert.match(voiceCtx, /event\.key\s*===\s*'Escape'/);
+});
+

@@ -812,6 +812,78 @@ test('v2.4 Multi-turn Physics Tamil/English/Tanglish conversation stays context-
   assert.equal(t5.detectedTopic, 'Physics');
 });
 
+test('v2.5 POST /api/voice/interpret validates inputs, degrades gracefully when unconfigured, and enforces rate limits', async () => {
+  const originalKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  const app = createApp({ interpretRateLimitPerMin: 4 });
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  try {
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Empty transcript -> 400
+    const emptyRes = await fetch(`${baseUrl}/api/voice/interpret`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcript: '   ' }),
+    });
+    assert.equal(emptyRes.status, 400);
+
+    // Oversized transcript (>400 chars) -> 400
+    const longRes = await fetch(`${baseUrl}/api/voice/interpret`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcript: 'x'.repeat(405) }),
+    });
+    assert.equal(longRes.status, 400);
+
+    // Valid transcript when Gemini is unconfigured -> safe 200 { available: false, intent: null }
+    const okRes = await fetch(`${baseUrl}/api/voice/interpret`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transcript: 'How am I progressing so far?',
+        currentPage: 'home',
+        interfaceLanguage: 'en-US',
+        explanationLanguage: 'en-US',
+        hasActiveConversation: false,
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as { available: boolean; intent: unknown };
+    assert.equal(okBody.available, false);
+    assert.equal(okBody.intent, null);
+
+    // Second valid request succeeds; third exceeds interpretRateLimitPerMin=2 -> 429 + Retry-After
+    const secondRes = await fetch(`${baseUrl}/api/voice/interpret`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcript: 'Read what is on screen' }),
+    });
+    assert.equal(secondRes.status, 200);
+
+    const thirdRes = await fetch(`${baseUrl}/api/voice/interpret`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcript: 'Switch to Tamil please' }),
+    });
+    assert.equal(thirdRes.status, 429);
+    assert.ok(Number(thirdRes.headers.get('retry-after')) >= 1);
+    const thirdBody = (await thirdRes.json()) as { code: string };
+    assert.equal(thirdBody.code, 'RATE_LIMITED');
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+    if (originalKey !== undefined) process.env.GEMINI_API_KEY = originalKey;
+  }
+});
+
+
 
 
 

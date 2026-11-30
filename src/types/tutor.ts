@@ -112,6 +112,7 @@ export interface LearningProgressData {
   subjectCounts: Partial<Record<SubjectId, number>>;
   quizzesCompleted: number;
   quizCorrectTotal: number;
+  quizQuestionsTotal?: number;
   languagePhrasesPracticed: number;
   voiceTurnsCount: number;
   languagesUsed: string[];

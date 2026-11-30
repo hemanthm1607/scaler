@@ -127,6 +127,7 @@ export function normalizeTranscript(raw: string): string {
     .replace(/\bhome\s*-\s*க்கு/gi, 'home ku')
     .replace(/\bsettings\s*-\s*ku\b/gi, 'settings ku')
     .replace(/\bblint\s*-\s*ku\b/gi, 'blint ku')
+    .replace(/\b(tamil|english|hindi|spanish|french|german|japanese|arabic)\s*-\s*ku\b/gi, '$1 ku')
     .replace(/\bspeak\s*(to|2|two)\s*learn\b/gi, 'speak2learn')
     .replace(/\bhand\s*free\b/gi, 'hands-free')
     .replace(/\bhands\s+free\b/gi, 'hands-free')
@@ -345,7 +346,7 @@ function classifySingleSegment(
   // PRIORITY 1: Emergency interruption / Stop speaking
   // ---------------------------------------------------------------------------
   if (
-    /^(stop|stop speaking|stop talking|be quiet|quiet|shh|silence|hush|shut up|voice stop|voice stop pannu|pesuratha niruthu|நிறுத்து|பேசுவதை நிறுத்து)$/i.test(
+    /^(stop|stop speaking|stop talking|stop reading|be quiet|quiet|shh|silence|hush|shut up|voice stop|voice stop pannu|pesuratha niruthu|padikkuratha niruthu|reading stop pannu|நிறுத்து|பேசுவதை நிறுத்து|படிப்பதை நிறுத்து)$/i.test(
       sLower
     ) ||
     hasAnyToken(sLower, [
@@ -355,7 +356,13 @@ function classifySingleSegment(
       'stop the voice',
       'stop audio',
       'stop reading',
+      'stop page reading',
+      'stop reading this page',
+      'stop reading the page',
+      'padikkuratha niruthu',
+      'reading stop pannu',
       'பேசுவதை நிறுத்து',
+      'படிப்பதை நிறுத்து',
     ])
   ) {
     return {
@@ -420,7 +427,12 @@ function classifySingleSegment(
     };
   }
 
-  if (/^(pause|pause speaking|pause voice|pause audio|hold on)$/i.test(sLower)) {
+  if (
+    /^(pause|pause speaking|pause voice|pause audio|pause reading|pause the page|pause pannu|hold on|இடைநிறுத்து)$/i.test(
+      sLower
+    ) ||
+    hasAnyToken(sLower, ['pause reading', 'pause the page', 'pause pannu', 'படிப்பை இடைநிறுத்து'])
+  ) {
     return {
       category: 'audio',
       priority: 2,
@@ -429,7 +441,12 @@ function classifySingleSegment(
     };
   }
 
-  if (/^(resume|resume speaking|resume voice|continue speaking|unpause)$/i.test(sLower)) {
+  if (
+    /^(resume|resume speaking|resume voice|resume reading|continue speaking|continue reading|unpause|padikkuratha thodar|thodar|தொடர்)$/i.test(
+      sLower
+    ) ||
+    hasAnyToken(sLower, ['resume reading', 'continue reading', 'padikkuratha thodar', 'படிப்பைத் தொடர்'])
+  ) {
     return {
       category: 'audio',
       priority: 2,
@@ -438,7 +455,10 @@ function classifySingleSegment(
     };
   }
 
-  if (sLower === 'continue' && context.currentPage === 'blint') {
+  if (
+    sLower === 'continue' &&
+    (context.currentPage === 'blint' || context.isPaused || context.isReadingPage)
+  ) {
     return {
       category: 'audio',
       priority: 2,
@@ -457,10 +477,20 @@ function classifySingleSegment(
   }
 
   if (
-    /^(repeat|repeat that|replay|replay that|play again|replay audio|repeat pannu|speak again|say that again|say it again|read that again|மறுபடியும் சொல்லு|மீண்டும் சொல்லு)$/i.test(
+    /^(repeat|repeat that|replay|replay that|play again|replay audio|repeat pannu|thirumba sollu|marubadiyum sollu|innoru thadava sollu|speak again|say that again|say it again|read that again|மறுபடியும் சொல்லு|மீண்டும் சொல்லு|திரும்ப சொல்லு|இன்னொரு தடவை சொல்லு)$/i.test(
       sLower
     ) ||
-    hasAnyToken(sLower, ['repeat pannu', 'replay audio', 'மீண்டும் சொல்லு', 'மறுபடியும் சொல்லு'])
+    hasAnyToken(sLower, [
+      'repeat pannu',
+      'replay audio',
+      'thirumba sollu',
+      'marubadiyum sollu',
+      'innoru thadava sollu',
+      'மீண்டும் சொல்லு',
+      'மறுபடியும் சொல்லு',
+      'திரும்ப சொல்லு',
+      'இன்னொரு தடவை சொல்லு',
+    ])
   ) {
     if (context.isQuizOpen) {
       return {
@@ -483,6 +513,68 @@ function classifySingleSegment(
       priority: 2,
       confidence: 0.94,
       action: { type: 'repeat' },
+    };
+  }
+
+  // Complete Page Reading ("Read This Page" — English, Tamil, Tanglish & supported languages)
+  if (
+    hasAnyToken(sLower, [
+      'read this page',
+      'read the page',
+      'read page',
+      'read page aloud',
+      'read this aloud',
+      'read aloud',
+      'read everything on this page',
+      'read everything here',
+      'read full page',
+      'read page content',
+      'read this screen',
+      'read the screen',
+      'read screen',
+      'what is on this page',
+      'what is on the page',
+      "what's on this page",
+      'what is on this screen',
+      "what's on this screen",
+      'indha page ah padichu sollu',
+      'indha page padichu sollu',
+      'indha page ah padi',
+      'indha page padi',
+      'page ah padi',
+      'page padi',
+      'page padichu sollu',
+      'inga enna irukku',
+      'inge enna irukku',
+      'idhu la enna irukku',
+      'indha screen la enna irukku',
+      'இந்த பக்கத்தை படி',
+      'இந்த பக்கத்தைப் படி',
+      'இந்தப் பக்கத்தைப் படி',
+      'இந்த பக்கத்தை படித்து சொல்',
+      'பக்கத்தை படி',
+      'பக்கத்தைப் படி',
+      'இங்க என்ன இருக்கு',
+      'இங்கு என்ன இருக்கிறது',
+      'इस पेज को पढ़ो',
+      'यह पेज पढ़ो',
+      'पेज पढ़कर सुनाओ',
+      'lee esta página',
+      'leer esta página',
+      'lis cette page',
+      'lire cette page',
+      'lies diese seite',
+      'diese seite vorlesen',
+      'このページを読んで',
+      'ページを読み上げて',
+      'اقرأ هذه الصفحة',
+    ])
+  ) {
+    return {
+      category: 'audio',
+      priority: 2,
+      confidence: 0.97,
+      action: { type: 'read_page' },
     };
   }
 
@@ -1044,7 +1136,7 @@ function classifySingleSegment(
   if (hasAnyToken(sLower, ['how much time did i study', 'study time', 'active learning time', 'minutes studied'])) {
     return { category: 'progress', priority: 4, confidence: 0.95, action: { type: 'query_time' } };
   }
-  if (hasAnyToken(sLower, ['how many lessons', 'how much have i learned', 'lessons have i completed'])) {
+  if (hasAnyToken(sLower, ['how many lessons', 'lessons have i completed'])) {
     return { category: 'progress', priority: 4, confidence: 0.94, action: { type: 'query_lessons' } };
   }
   if (hasAnyToken(sLower, ['what did i learn today', 'learned today', 'studied today'])) {
@@ -1059,6 +1151,74 @@ function classifySingleSegment(
   if (hasAnyToken(sLower, ['read my daily goals', 'my daily goals', 'show my learning goals', 'learning goals'])) {
     return { category: 'progress', priority: 4, confidence: 0.94, action: { type: 'read_goals' } };
   }
+
+  // Full conversational progress report (English + Tamil + Tanglish + multilingual)
+  const tamilOrTanglishProgressPhrases = [
+    'enna progress',
+    'en progress enna',
+    'naan evlo complete pannirukken',
+    'naan evlo complete panniten',
+    'evlo complete pannirukken',
+    'en learning progress sollu',
+    'en progress sollu',
+    'naan evlo kathukitten',
+    'naan evlo padichirukken',
+    'en performance epdi irukku',
+    'en performance eppadi irukku',
+    'en progress epdi irukku',
+    'evlo mudichirukken',
+    'evlo mudichiten',
+    'naan epdi padikkuren',
+    'என் முன்னேற்றம் என்ன',
+    'எனது முன்னேற்றம் என்ன',
+    'நான் எவ்வளவு கற்றிருக்கிறேன்',
+    'நான் எவ்வளவு முடித்திருக்கிறேன்',
+    'என் கற்றல் முன்னேற்றம் சொல்',
+    'என் முன்னேற்றம் சொல்',
+    'என் செயல்திறன் எப்படி இருக்கு',
+    'என் செயல்திறன் எப்படி இருக்கிறது',
+  ];
+  const isTamilOrTanglishProgress = hasAnyToken(sLower, tamilOrTanglishProgressPhrases);
+
+  if (
+    isTamilOrTanglishProgress ||
+    hasAnyToken(sLower, [
+      'what is my progress',
+      "what's my progress",
+      'how much have i learned',
+      'how am i doing',
+      'how much have i completed',
+      'tell me my progress',
+      'tell me about my progress',
+      'give me my progress',
+      'check my progress',
+      'progress report',
+      'my learning report',
+      'how is my progress',
+      'how is my performance',
+      'summarize my progress',
+      'my progress so far',
+      'मेरी प्रगति क्या है',
+      'मैंने कितना सीखा है',
+      'cuál es mi progreso',
+      'quel est mon progrès',
+      'wie ist mein fortschritt',
+      '進捗を教えて',
+      'ما هو تقدمي',
+    ])
+  ) {
+    const responseLanguage =
+      isTamilOrTanglishProgress || /[\u0B80-\u0BFF]/.test(segment)
+        ? 'ta-IN'
+        : context.settings.interfaceLanguage;
+    return {
+      category: 'progress',
+      priority: 4,
+      confidence: 0.97,
+      action: { type: 'report_progress', responseLanguage },
+    };
+  }
+
   if (
     hasAnyToken(sLower, [
       'open my learning',
@@ -1550,21 +1710,27 @@ function classifySingleSegment(
     }
 
     // 4. Explanation Language (ONLY when no specific topic/subject is also being asked, OR when explicitly setting explanation language)
-    const isExplicitExplanationSetting = hasAnyToken(sLower, [
-      'switch explanation language',
-      'change explanation language',
-      'set explanation language',
-      'explanation language to',
-      'for explanations',
-      'answer me in',
-    ]);
+    const isExplicitExplanationSetting =
+      hasAnyToken(sLower, [
+        'switch explanation language',
+        'change explanation language',
+        'set explanation language',
+        'explanation language to',
+        'for explanations',
+        'answer me in',
+      ]) ||
+      /^[a-z\u0B80-\u0BFF]+\s+ku\s+(?:maathidu|mathidu|maathu|mathu|change\s+pannu|change\s+pannidu)$/i.test(
+        sLower
+      );
     const isPureExplainInLanguage =
       !mentionedSubject &&
       (/^(?:explain|answer|reply|talk)\s+(?:in|this in|it in)\s+[a-z\u0B80-\u0BFF\u0900-\u097F]+$/i.test(
         sLower
       ) ||
-        /^[a-z\u0B80-\u0BFF]+\s+(?:la|il)\s+(?:explain\s+pannu|sollu|explain)$/i.test(sLower) ||
-        /^(?:தமிழில் விளக்கவும்|தமிழில் விளக்கு|தமிழில் சொல்லு|தமிழ்ல சொல்லு|ஆங்கிலத்தில் விளக்கு|ஆங்கிலத்தில் சொல்லு)$/i.test(
+        /^(?:enakku\s+|enaku\s+)?[a-z\u0B80-\u0BFF]+\s+(?:la|il)\s+(?:explain\s+pannu|sollu|explain|pesu)$/i.test(
+          sLower
+        ) ||
+        /^(?:தமிழில் விளக்கவும்|தமிழில் விளக்கு|தமிழில் சொல்லு|தமிழ்ல சொல்லு|எனக்கு தமிழில் சொல்லு|எனக்கு தமிழ்ல சொல்லு|ஆங்கிலத்தில் விளக்கு|ஆங்கிலத்தில் சொல்லு)$/i.test(
           sLower
         ));
 
@@ -1916,7 +2082,15 @@ function classifySingleSegment(
     'explain again',
     'innum simple ah sollu',
     'konjam simple ah sollu',
+    'konjam simple ah explain pannu',
+    'simple ah explain pannu',
     'simple ah sollu',
+    'konjam easy ah explain pannu',
+    'easy ah explain pannu',
+    'konjam easy ah sollu',
+    'easy ah sollu',
+    'puriyara maari sollu',
+    'puriyura madhiri sollu',
     'இன்னும் எளிமையாக சொல்லு',
     'இன்னும் எளிமையாக விளக்கு',
     'இன்னும் எளிமையாக விளக்குங்கள்',

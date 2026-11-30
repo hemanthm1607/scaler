@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiClientError, requestJson } from './apiClient.ts';
+import {
+  ApiClientError,
+  getEndpointCooldownRemainingSeconds,
+  requestJson,
+  resetApiClientState,
+} from './apiClient.ts';
 
 function makeResponse(
   body: string,
-  init: { status?: number; contentType?: string } = {}
+  init: { status?: number; contentType?: string; headers?: Record<string, string> } = {}
 ): Response {
-  const headers = new Headers();
+  const headers = new Headers(init.headers);
   if (init.contentType !== undefined) {
     headers.set('content-type', init.contentType);
   }
@@ -157,6 +162,7 @@ test('apiClient maps HTTP 429 rate-limit error with localized Tamil message and 
       return true;
     }
   );
+  resetApiClientState();
 });
 
 test('apiClient maps HTTP 500 and HTTP 502 server errors with retry + demo mode recovery', async () => {
@@ -223,3 +229,173 @@ test('apiClient maps network failures cleanly without leaking stack traces', asy
     }
   );
 });
+
+test('apiClient coalesces identical concurrent in-flight requests into a single fetch call', async () => {
+  resetApiClientState();
+  let fetchCount = 0;
+
+  const slowFetch: typeof fetch = async () => {
+    fetchCount += 1;
+    await new Promise((r) => setTimeout(r, 25));
+    return makeResponse(JSON.stringify({ reply: 'Deduped reply' }), {
+      status: 200,
+      contentType: 'application/json',
+    });
+  };
+
+  const [r1, r2] = await Promise.all([
+    requestJson<{ reply: string }>('/api/tutor', {
+      method: 'POST',
+      body: { message: 'Explain gravity' },
+      fetchFn: slowFetch,
+    }),
+    requestJson<{ reply: string }>('/api/tutor', {
+      method: 'POST',
+      body: { message: 'Explain gravity' },
+      fetchFn: slowFetch,
+    }),
+  ]);
+
+  assert.equal(fetchCount, 1);
+  assert.equal(r1.reply, 'Deduped reply');
+  assert.equal(r2.reply, 'Deduped reply');
+});
+
+test('apiClient parses Retry-After header on 429 and enforces local per-endpoint cooldown without hammering server', async () => {
+  resetApiClientState();
+  let fetchCount = 0;
+
+  await assert.rejects(
+    () =>
+      requestJson('/api/tutor', {
+        method: 'POST',
+        body: { message: 'Hello' },
+        respectCooldown: true,
+        fetchFn: async () => {
+          fetchCount += 1;
+          return makeResponse(JSON.stringify({ code: 'RATE_LIMITED' }), {
+            status: 429,
+            contentType: 'application/json',
+            headers: { 'Retry-After': '12' },
+          });
+        },
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof ApiClientError);
+      assert.equal(err.status, 429);
+      assert.equal(err.retryAfterSeconds, 12);
+      return true;
+    }
+  );
+
+  assert.equal(fetchCount, 1);
+  assert.ok(getEndpointCooldownRemainingSeconds('/api/tutor') >= 10);
+
+  // Subsequent call during cooldown MUST fail fast locally without calling fetch again
+  await assert.rejects(
+    () =>
+      requestJson('/api/tutor', {
+        method: 'POST',
+        body: { message: 'Another prompt' },
+        respectCooldown: true,
+        fetchFn: async () => {
+          fetchCount += 1;
+          return makeResponse(JSON.stringify({ ok: true }), {
+            status: 200,
+            contentType: 'application/json',
+          });
+        },
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof ApiClientError);
+      assert.equal(err.status, 429);
+      assert.equal(err.code, 'RATE_LIMITED');
+      return true;
+    }
+  );
+  assert.equal(fetchCount, 1);
+  resetApiClientState();
+});
+
+test('apiClient retries transient 503 with bounded backoff and NEVER retries permanent 400/403 errors', async () => {
+  resetApiClientState();
+  let transientAttempts = 0;
+
+  const recovered = await requestJson<{ ok: boolean }>('/api/status', {
+    method: 'GET',
+    maxRetries: 2,
+    retryBaseDelayMs: 10,
+    fetchFn: async () => {
+      transientAttempts += 1;
+      if (transientAttempts === 1) {
+        return makeResponse(JSON.stringify({ error: 'Temporarily busy' }), {
+          status: 503,
+          contentType: 'application/json',
+        });
+      }
+      return makeResponse(JSON.stringify({ ok: true }), {
+        status: 200,
+        contentType: 'application/json',
+      });
+    },
+  });
+
+  assert.equal(recovered.ok, true);
+  assert.equal(transientAttempts, 2);
+
+  // Permanent 403 must NOT retry even with maxRetries > 0
+  let forbiddenAttempts = 0;
+  await assert.rejects(
+    () =>
+      requestJson('/api/tutor', {
+        method: 'POST',
+        body: { message: 'test' },
+        maxRetries: 2,
+        retryBaseDelayMs: 10,
+        fetchFn: async () => {
+          forbiddenAttempts += 1;
+          return makeResponse(JSON.stringify({ error: 'Forbidden' }), {
+            status: 403,
+            contentType: 'application/json',
+          });
+        },
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof ApiClientError);
+      assert.equal(err.status, 403);
+      return true;
+    }
+  );
+  assert.equal(forbiddenAttempts, 1);
+});
+
+test('apiClient cancels cleanly with kind="aborted" when caller AbortSignal fires', async () => {
+  resetApiClientState();
+  const controller = new AbortController();
+
+  const promise = requestJson('/api/tutor', {
+    method: 'POST',
+    body: { message: 'Slow question' },
+    signal: controller.signal,
+    fetchFn: async (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const abortErr = new Error('Aborted by caller');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        });
+      }),
+  });
+
+  setTimeout(() => controller.abort(), 15);
+
+  await assert.rejects(
+    () => promise,
+    (err: unknown) => {
+      assert.ok(err instanceof ApiClientError);
+      assert.equal(err.kind, 'aborted');
+      return true;
+    }
+  );
+});
+

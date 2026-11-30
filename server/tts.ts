@@ -6,9 +6,9 @@ import {
 } from './languages.ts';
 
 export const MAX_TTS_TEXT_LENGTH = 1200;
-const TTS_CACHE_MAX_ENTRIES = 40;
-const TTS_CACHE_TTL_MS = 15 * 60 * 1000;
-const TTS_CACHE_MAX_BYTES = 10 * 1024 * 1024;
+const TTS_CACHE_MAX_ENTRIES = 120;
+const TTS_CACHE_TTL_MS = 30 * 60 * 1000;
+const TTS_CACHE_MAX_BYTES = 25 * 1024 * 1024;
 const TTS_TIMEOUT_MS = 20_000;
 
 export type ServerTtsProviderName = 'gemini-tts' | 'google-cloud-tts' | 'none';
@@ -42,6 +42,7 @@ export interface TtsSynthesisFailure {
     | 'TTS_ERROR';
   error: string;
   available: boolean;
+  retryAfterSec?: number;
 }
 
 export type TtsSynthesisResult = TtsSynthesisSuccess | TtsSynthesisFailure;
@@ -57,7 +58,20 @@ interface CachedAudioEntry {
 }
 
 const audioCache = new Map<string, CachedAudioEntry>();
+const inFlightSynthesis = new Map<string, Promise<TtsSynthesisResult>>();
 let totalCacheBytes = 0;
+
+// Upstream provider cooldown timestamps (ms) so rate-limited providers are not hammered
+let geminiRateLimitedUntil = 0;
+let cloudTtsRateLimitedUntil = 0;
+
+export function resetServerTtsState(): void {
+  audioCache.clear();
+  inFlightSynthesis.clear();
+  totalCacheBytes = 0;
+  geminiRateLimitedUntil = 0;
+  cloudTtsRateLimitedUntil = 0;
+}
 
 function getGeminiApiKey(): string | null {
   const key = process.env.GEMINI_API_KEY?.trim();
@@ -104,6 +118,12 @@ export function sanitizeTextForServerTts(raw: string): string {
     .replace(/([\u0B80-\u0BFF])\s*\(([A-Za-z0-9\s\-.,'"+=/]+)\)/g, '$1, $2,')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function buildTtsCacheKey(req: Pick<TtsSynthesisRequest, 'languageCode' | 'text'>): string {
+  const normalizedText = sanitizeTextForServerTts(req.text);
+  const canonicalLang = findLanguageByCode(req.languageCode).code;
+  return `${canonicalLang}|${normalizedText}`;
 }
 
 export function validateTtsPayload(body: unknown): {
@@ -187,7 +207,10 @@ function getCachedAudio(cacheKey: string): CachedAudioEntry | null {
   return entry;
 }
 
-function putCachedAudio(cacheKey: string, entry: Omit<CachedAudioEntry, 'createdAt' | 'byteSize'>): void {
+function putCachedAudio(
+  cacheKey: string,
+  entry: Omit<CachedAudioEntry, 'createdAt' | 'byteSize'>
+): void {
   const byteSize = entry.audioBase64.length;
   if (byteSize > TTS_CACHE_MAX_BYTES / 2) return;
   pruneCacheIfNeeded(byteSize);
@@ -197,6 +220,49 @@ function putCachedAudio(cacheKey: string, entry: Omit<CachedAudioEntry, 'created
     createdAt: Date.now(),
   });
   totalCacheBytes += byteSize;
+}
+
+/**
+ * Checks if synthesized audio is already cached in server memory so replays and
+ * repeated page reads can be served immediately without burning upstream quota
+ * or tripping per-IP synthesis rate limits.
+ */
+export function getCachedServerSpeech(req: TtsSynthesisRequest): TtsSynthesisSuccess | null {
+  const cacheKey = buildTtsCacheKey(req);
+  const cached = getCachedAudio(cacheKey);
+  if (!cached) return null;
+  return {
+    ok: true,
+    audioBase64: cached.audioBase64,
+    mimeType: cached.mimeType,
+    provider: cached.provider,
+    languageCode: cached.languageCode,
+    voiceName: cached.voiceName,
+    cached: true,
+  };
+}
+
+/**
+ * Test helper to seed server cache without invoking external network calls.
+ */
+export function seedCachedServerSpeechForTests(
+  req: TtsSynthesisRequest,
+  entry: Omit<CachedAudioEntry, 'createdAt' | 'byteSize'>
+): void {
+  putCachedAudio(buildTtsCacheKey(req), entry);
+}
+
+function parseRetryDelaySeconds(message: string, fallbackSec = 15): number {
+  const explicitMatch =
+    message.match(/retry(?:Delay|_after|\s+in|\s+after)[^0-9]{0,12}(\d+(?:\.\d+)?)\s*s?/i) ??
+    message.match(/(\d+(?:\.\d+)?)\s*seconds?/i);
+  if (explicitMatch) {
+    const parsed = Number.parseFloat(explicitMatch[1]);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.min(60, Math.max(3, Math.ceil(parsed)));
+    }
+  }
+  return fallbackSec;
 }
 
 const GEMINI_VOICE_BY_LANG: Record<string, string> = {
@@ -260,7 +326,6 @@ async function synthesizeWithGeminiTts(
 ): Promise<TtsSynthesisSuccess> {
   const ai = new GoogleGenAI({
     apiKey,
-    apiVersion: 'v1beta',
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -300,23 +365,15 @@ async function synthesizeWithGeminiTts(
         },
       ],
     },
-    {
-      model: 'gemini-2.5-flash-preview-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: req.text }],
-        },
-      ],
-    },
   ];
 
   let lastError: Error = new Error('Gemini TTS failed.');
 
   for (const attempt of attempts) {
+    let timer: ReturnType<typeof setTimeout> | null = null;
     try {
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('TTS_TIMEOUT')), TTS_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error('TTS_TIMEOUT')), TTS_TIMEOUT_MS);
       });
 
       const response = await Promise.race([
@@ -336,6 +393,10 @@ async function synthesizeWithGeminiTts(
         }),
         timeoutPromise,
       ]);
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
 
       const audioPart = response.candidates?.[0]?.content?.parts?.find(
         (part) => part.inlineData?.data && part.inlineData.data.length > 0
@@ -359,10 +420,14 @@ async function synthesizeWithGeminiTts(
         cached: false,
       };
     } catch (error: unknown) {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
       const err = error instanceof Error ? error : new Error(String(error));
       lastError = err;
-      // Stop immediately on auth or rate-limit errors; retry fallback model on 400/404/unsupported
-      if (/401|403|429|RESOURCE_EXHAUSTED|API_KEY_INVALID/i.test(err.message)) {
+      // Stop immediately on auth or rate-limit errors; only retry plain text on 400/metadata mismatch
+      if (/401|403|429|RESOURCE_EXHAUSTED|API_KEY_INVALID|quota|rate.?limit/i.test(err.message)) {
         throw err;
       }
     }
@@ -403,7 +468,9 @@ async function synthesizeWithGoogleCloudTts(
     });
 
     if (!response.ok) {
-      throw new Error(`Google Cloud TTS HTTP ${response.status}`);
+      const retryHeader = response.headers.get('retry-after');
+      const retrySuffix = retryHeader ? ` retryAfter=${retryHeader}s` : '';
+      throw new Error(`Google Cloud TTS HTTP ${response.status}${retrySuffix}`);
     }
 
     const payload = (await response.json()) as { audioContent?: string };
@@ -442,7 +509,7 @@ export async function synthesizeServerSpeech(
     };
   }
 
-  const cacheKey = `${req.languageCode}|${req.text}`;
+  const cacheKey = buildTtsCacheKey(req);
   const cached = getCachedAudio(cacheKey);
   if (cached) {
     return {
@@ -456,68 +523,121 @@ export async function synthesizeServerSpeech(
     };
   }
 
-  const errors: string[] = [];
-
-  if (geminiKey) {
-    try {
-      const result = await synthesizeWithGeminiTts(geminiKey, req);
-      putCachedAudio(cacheKey, {
-        audioBase64: result.audioBase64,
-        mimeType: result.mimeType,
-        provider: result.provider,
-        voiceName: result.voiceName,
-        languageCode: result.languageCode,
-      });
-      return result;
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Unknown Gemini TTS error';
-      console.error('[Speak2Learn TTS Gemini Error]:', msg);
-      errors.push(msg);
-    }
+  const existingInFlight = inFlightSynthesis.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
   }
 
-  if (cloudKey) {
-    try {
-      const result = await synthesizeWithGoogleCloudTts(cloudKey, req);
-      putCachedAudio(cacheKey, {
-        audioBase64: result.audioBase64,
-        mimeType: result.mimeType,
-        provider: result.provider,
-        voiceName: result.voiceName,
-        languageCode: result.languageCode,
-      });
-      return result;
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Unknown Google Cloud TTS error';
-      console.error('[Speak2Learn TTS Cloud Error]:', msg);
-      errors.push(msg);
-    }
-  }
+  const runPromise = (async (): Promise<TtsSynthesisResult> => {
+    const errors: string[] = [];
+    let bestRetryAfterSec: number | undefined;
+    const now = Date.now();
 
-  const combined = errors.join(' | ');
-  if (/429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(combined)) {
+    if (geminiKey) {
+      if (now < geminiRateLimitedUntil) {
+        const remainingSec = Math.max(1, Math.ceil((geminiRateLimitedUntil - now) / 1000));
+        bestRetryAfterSec = remainingSec;
+        errors.push(`Gemini TTS cooling down (429 retryAfter=${remainingSec}s)`);
+      } else {
+        try {
+          const result = await synthesizeWithGeminiTts(geminiKey, req);
+          geminiRateLimitedUntil = 0;
+          putCachedAudio(cacheKey, {
+            audioBase64: result.audioBase64,
+            mimeType: result.mimeType,
+            provider: result.provider,
+            voiceName: result.voiceName,
+            languageCode: result.languageCode,
+          });
+          return result;
+        } catch (error: unknown) {
+          const msg = error instanceof Error ? error.message : 'Unknown Gemini TTS error';
+          console.error('[Speak2Learn TTS Gemini Error]:', msg);
+          if (/429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(msg)) {
+            const delaySec = parseRetryDelaySeconds(msg, 15);
+            geminiRateLimitedUntil = Date.now() + delaySec * 1000;
+            bestRetryAfterSec = delaySec;
+          }
+          errors.push(msg);
+        }
+      }
+    }
+
+    if (cloudKey) {
+      if (Date.now() < cloudTtsRateLimitedUntil) {
+        const remainingSec = Math.max(
+          1,
+          Math.ceil((cloudTtsRateLimitedUntil - Date.now()) / 1000)
+        );
+        bestRetryAfterSec = bestRetryAfterSec
+          ? Math.min(bestRetryAfterSec, remainingSec)
+          : remainingSec;
+        errors.push(`Google Cloud TTS cooling down (429 retryAfter=${remainingSec}s)`);
+      } else {
+        try {
+          const result = await synthesizeWithGoogleCloudTts(cloudKey, req);
+          cloudTtsRateLimitedUntil = 0;
+          putCachedAudio(cacheKey, {
+            audioBase64: result.audioBase64,
+            mimeType: result.mimeType,
+            provider: result.provider,
+            voiceName: result.voiceName,
+            languageCode: result.languageCode,
+          });
+          return result;
+        } catch (error: unknown) {
+          const msg = error instanceof Error ? error.message : 'Unknown Google Cloud TTS error';
+          console.error('[Speak2Learn TTS Cloud Error]:', msg);
+          if (/429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(msg)) {
+            const delaySec = parseRetryDelaySeconds(msg, 15);
+            cloudTtsRateLimitedUntil = Date.now() + delaySec * 1000;
+            bestRetryAfterSec = bestRetryAfterSec
+              ? Math.min(bestRetryAfterSec, delaySec)
+              : delaySec;
+          }
+          errors.push(msg);
+        }
+      }
+    }
+
+    const combined = errors.join(' | ');
+    if (/429|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(combined)) {
+      const retrySec = bestRetryAfterSec ?? parseRetryDelaySeconds(combined, 15);
+      return {
+        ok: false,
+        status: 429,
+        code: 'TTS_RATE_LIMITED',
+        error: `The server speech synthesis service is temporarily rate-limited. Please wait about ${retrySec} seconds and try again.`,
+        available: true,
+        retryAfterSec: retrySec,
+      };
+    }
+    if (/TIMEOUT|AbortError/i.test(combined)) {
+      return {
+        ok: false,
+        status: 504,
+        code: 'TTS_TIMEOUT',
+        error: 'Speech synthesis timed out. Please try again.',
+        available: true,
+      };
+    }
     return {
       ok: false,
-      status: 429,
-      code: 'TTS_RATE_LIMITED',
-      error: 'The speech synthesis service is temporarily rate-limited. Please retry in a moment.',
+      status: 502,
+      code: 'TTS_UNAVAILABLE',
+      error: 'Server-side speech synthesis is temporarily unavailable. Full text remains visible.',
       available: true,
     };
-  }
-  if (/TIMEOUT|AbortError/i.test(combined)) {
-    return {
-      ok: false,
-      status: 504,
-      code: 'TTS_TIMEOUT',
-      error: 'Speech synthesis timed out. Please try again.',
-      available: true,
-    };
-  }
-  return {
-    ok: false,
-    status: 502,
-    code: 'TTS_UNAVAILABLE',
-    error: 'Server-side speech synthesis is temporarily unavailable. Full text remains visible.',
-    available: true,
-  };
+  })();
+
+  inFlightSynthesis.set(cacheKey, runPromise);
+  runPromise
+    .finally(() => {
+      if (inFlightSynthesis.get(cacheKey) === runPromise) {
+        inFlightSynthesis.delete(cacheKey);
+      }
+    })
+    .catch(() => {});
+
+  return runPromise;
 }

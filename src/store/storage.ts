@@ -56,6 +56,7 @@ export const DEFAULT_LEARNING_PROGRESS: LearningProgressData = {
   subjectCounts: {},
   quizzesCompleted: 0,
   quizCorrectTotal: 0,
+  quizQuestionsTotal: 0,
   languagePhrasesPracticed: 0,
   voiceTurnsCount: 0,
   languagesUsed: [],
@@ -314,6 +315,7 @@ export function loadLearningProgress(): LearningProgressData {
     subjectCounts,
     quizzesCompleted: safeCount(stored.quizzesCompleted),
     quizCorrectTotal: safeCount(stored.quizCorrectTotal),
+    quizQuestionsTotal: safeCount(stored.quizQuestionsTotal),
     languagePhrasesPracticed: safeCount(stored.languagePhrasesPracticed),
     voiceTurnsCount: safeCount(stored.voiceTurnsCount),
     languagesUsed: Array.isArray(stored.languagesUsed)

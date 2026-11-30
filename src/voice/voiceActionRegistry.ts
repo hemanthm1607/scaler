@@ -165,6 +165,21 @@ export const VOICE_ACTION_REGISTRY: readonly VoiceActionDefinition[] = [
     isAvailable: (ctx) => Boolean(ctx.lastAssistantReply) || ctx.isQuizOpen || ctx.currentPage === 'languages',
   },
   {
+    id: 'audio.read_page',
+    name: 'Read This Page',
+    category: 'audio',
+    contexts: 'global',
+    requiresConfirmation: false,
+    examplePhrase: 'Read this page',
+    aliases: [
+      'Read the page aloud',
+      'What is on this page?',
+      'Indha page ah padichu sollu',
+      'Inga enna irukku?',
+      'இந்தப் பக்கத்தைப் படி',
+    ],
+  },
+  {
     id: 'audio.hands_free',
     name: 'Toggle Hands-Free Mode',
     category: 'audio',
@@ -424,6 +439,22 @@ export const VOICE_ACTION_REGISTRY: readonly VoiceActionDefinition[] = [
 
   // My Learning
   {
+    id: 'learning.progress_report',
+    name: 'Check Learning Progress',
+    category: 'learning',
+    contexts: 'global',
+    requiresConfirmation: false,
+    examplePhrase: 'What is my progress?',
+    aliases: [
+      'How much have I learned?',
+      'How am I doing?',
+      'Enna progress?',
+      'Naan evlo complete pannirukken?',
+      'En learning progress sollu',
+      'என் முன்னேற்றம் என்ன?',
+    ],
+  },
+  {
     id: 'learning.streak',
     name: 'Check Learning Streak',
     category: 'learning',
@@ -513,11 +544,11 @@ export function getSuggestedCommandsForPage(context: VoiceContextSnapshot): stri
   switch (context.currentPage) {
     case 'home':
       return [
+        'Read this page',
+        'What is my progress?',
         'Explain photosynthesis simply',
         'Enter Blint Mode',
         'Start a quiz on physics',
-        'Open my voice settings',
-        'Show my progress',
         'Enable dark mode',
       ];
     case 'tutor':
@@ -527,14 +558,14 @@ export function getSuggestedCommandsForPage(context: VoiceContextSnapshot): stri
             'Give me a real-world example',
             'Explain in Tamil',
             'Save this concept',
-            'Speak slower',
+            'Read this page',
             'Open Settings',
           ]
         : [
             'Explain gravity in Tamil',
             'What is algebra?',
             'Enter Blint Mode',
-            'Use step-by-step teaching style',
+            'Read this page',
             'Speak slower',
             'Show me the language settings',
           ];
@@ -544,35 +575,35 @@ export function getSuggestedCommandsForPage(context: VoiceContextSnapshot): stri
         'Make it simpler',
         'Save this concept',
         'Speak slower',
-        'Start fresh session',
+        'Read this page',
         'Exit Blint Mode',
       ];
     case 'explore':
       return [
+        'Read this page',
         'Show physics',
         'Start a quiz on biology',
         'Search for water cycle',
         'Set difficulty to beginner',
         'Open AI Tutor',
-        'Go back',
       ];
     case 'languages':
       return [
+        'Read this page',
         'Next phrase',
         'Repeat phrase',
         'Check my pronunciation',
         'Practice ordering food in Spanish',
         'Teach me 5 Japanese words',
-        'Show me the language settings',
       ];
     case 'learning':
       return [
+        'What is my progress?',
+        'Read this page',
         'What is my learning streak?',
         'How much time did I study?',
         'Read my daily goals',
         'Set daily goal to 30 minutes',
-        'Show my saved concepts',
-        'Open Explore Learning',
       ];
     case 'history':
       return [

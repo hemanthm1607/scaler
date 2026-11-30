@@ -728,4 +728,161 @@ describe('Speak2Learn v2.4 Centralized Voice Engine (4-Tier Tamil & Multilingual
     assert.equal(taTier, 'server-tts');
     assert.equal(audioFactory.created.length, 1);
   });
+
+  it('18. speakSequence reads multilingual segments with language-specific voices and emits progress', async () => {
+    const { synth, createUtterance } = createMockSynthesis({
+      voices: [
+        { name: 'Google US English', lang: 'en-US', voiceURI: 'en-us' },
+        { name: 'Microsoft Pallavi - Tamil', lang: 'ta-IN', voiceURI: 'ta-pallavi' },
+        { name: 'Google हिन्दी', lang: 'hi-IN', voiceURI: 'hi-google' },
+      ],
+      autoComplete: true,
+    });
+
+    const progressUpdates: Array<{ index: number; total: number }> = [];
+    const engine = new VoiceEngine(
+      {},
+      { getSynthesis: () => synth, createUtterance, cancelDelayMs: 0 }
+    );
+
+    const tier = await engine.speakSequence({
+      segments: [
+        { text: 'Welcome to Speak2Learn.', languageCode: 'en-US' },
+        { text: 'வணக்கம், இன்று அறிவியல் கற்போம்.', languageCode: 'ta-IN' },
+        { text: 'नमस्ते, आज नया पाठ सीखें।', languageCode: 'hi-IN' },
+      ],
+      messageId: 'page-read-1',
+      onSegmentStart: ({ index, total }) => progressUpdates.push({ index, total }),
+    });
+
+    assert.equal(tier, 'native-browser');
+    assert.equal(synth.spoken.length, 3);
+    assert.equal(synth.spoken[0].voice?.voiceURI, 'en-us');
+    assert.equal(synth.spoken[1].voice?.voiceURI, 'ta-pallavi');
+    assert.equal(synth.spoken[2].voice?.voiceURI, 'hi-google');
+    assert.deepEqual(progressUpdates, [
+      { index: 0, total: 3 },
+      { index: 1, total: 3 },
+      { index: 2, total: 3 },
+    ]);
+  });
+
+  it('19. speakSequence supports Pause/Resume across segment boundaries and immediate Stop without overlap', async () => {
+    const { synth, createUtterance } = createMockSynthesis({
+      voices: [{ name: 'Google US English', lang: 'en-US', voiceURI: 'en-us' }],
+      autoComplete: false,
+    });
+    const engine = new VoiceEngine(
+      {},
+      { getSynthesis: () => synth, createUtterance, cancelDelayMs: 0 }
+    );
+
+    const seqPromise = engine.speakSequence({
+      segments: [
+        { text: 'First heading on the page.', languageCode: 'en-US' },
+        { text: 'Second paragraph on the page.', languageCode: 'en-US' },
+        { text: 'Third card on the page.', languageCode: 'en-US' },
+      ],
+      messageId: 'page-read-2',
+    });
+
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(synth.spoken.length, 1);
+
+    // Pause during segment 1, finish utterance 1 while paused -> segment 2 must wait until resume
+    assert.equal(engine.pause(), true);
+    synth.finishLast();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(synth.spoken.length, 1);
+
+    // Resume -> segment 2 starts
+    assert.equal(engine.resume(), true);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(synth.spoken.length, 2);
+
+    // Immediate Stop cancels reading cleanly so segment 3 is never spoken
+    engine.stop();
+    synth.finishLast();
+    await seqPromise;
+    assert.equal(synth.spoken.length, 2);
+  });
+
+  it('20. Server TTS automatically chunks long passages (>1200 chars) instead of silently truncating', async () => {
+    const { synth, createUtterance } = createMockSynthesis({
+      voices: [{ name: 'Google US English', lang: 'en-US', voiceURI: 'en-us' }],
+    });
+    const audioFactory = createMockAudioFactory({ autoEnd: true });
+    const receivedChunks: string[] = [];
+
+    const engine = new VoiceEngine(
+      {},
+      {
+        getSynthesis: () => synth,
+        createUtterance,
+        createAudioElement: audioFactory.createAudioElement,
+        createObjectURL: () => `blob:chunk-${receivedChunks.length}`,
+        revokeObjectURL: () => {},
+        synthesizeServerSpeech: async (payload) => {
+          receivedChunks.push(payload.text);
+          return {
+            audioBase64: SAMPLE_WAV_BASE64,
+            mimeType: 'audio/wav',
+            provider: 'gemini-tts',
+            voiceName: 'Aoede',
+            languageCode: 'ta-IN',
+            cached: false,
+          };
+        },
+        cancelDelayMs: 0,
+      }
+    );
+
+    const sentence = 'இயற்பியல் என்பது பொருள் மற்றும் ஆற்றல் பற்றிய சுவாரசியமான அறிவியல் பாடம் ஆகும். ';
+    const longText = sentence.repeat(22); // > 1500 chars
+    assert.ok(longText.length > 1200);
+
+    const tier = await engine.speak({ text: longText, languageCode: 'ta-IN' });
+    assert.equal(tier, 'server-tts');
+    assert.ok(receivedChunks.length >= 2, 'Long text must be split into >= 2 server TTS chunks');
+    for (const chunk of receivedChunks) {
+      assert.ok(chunk.length <= 1200, 'Each server TTS chunk must stay within the 1200-char server limit');
+    }
+  });
+
+  it('21. speakSequence recovers gracefully if one language lacks a voice and continues remaining segments', async () => {
+    const { synth, createUtterance } = createMockSynthesis({
+      voices: [{ name: 'Google US English', lang: 'en-US', voiceURI: 'en-us' }],
+      autoComplete: true,
+    });
+    const engine = new VoiceEngine(
+      {},
+      {
+        getSynthesis: () => synth,
+        createUtterance,
+        synthesizeServerSpeech: async () => {
+          throw new ApiClientError({
+            kind: 'http-error',
+            status: 503,
+            code: 'TTS_PROVIDER_UNCONFIGURED',
+            message: 'No server TTS configured',
+          });
+        },
+        cancelDelayMs: 0,
+      }
+    );
+
+    const tier = await engine.speakSequence({
+      segments: [
+        { text: 'English introduction.', languageCode: 'en-US' },
+        { text: 'தமிழ் வாக்கியம்.', languageCode: 'ta-IN' },
+        { text: 'English conclusion.', languageCode: 'en-US' },
+      ],
+    });
+
+    assert.equal(tier, 'native-browser');
+    assert.equal(synth.spoken.length, 2);
+    assert.equal(synth.spoken[0].text, 'English introduction.');
+    assert.equal(synth.spoken[1].text, 'English conclusion.');
+  });
 });
+

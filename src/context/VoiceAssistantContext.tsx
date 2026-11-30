@@ -11,8 +11,11 @@ import {
 import { LANGUAGE_PRACTICE_PACKS, LANGUAGE_SCENARIOS } from '../data/exploreData';
 import { getLanguageOption } from '../data/languages';
 import { useVoiceAssistant } from '../hooks/useVoiceAssistant';
+import { translate } from '../i18n/translations';
+import { apiClient, getEndpointCooldownRemainingSeconds } from '../services/apiClient';
 import { computeCurrentStreak, getTodayDateKey } from '../store/storage';
 import type { VoiceState } from '../types/tutor';
+import { extractPageReadingSegments, type DomDocumentLike } from '../voice/pageReader';
 import type { VoiceDiagnostics, VoicePlaybackTier } from '../voice/voiceEngine';
 import {
   VoiceCommandEngine,
@@ -24,8 +27,11 @@ import type {
   GlobalVoiceState,
   VoiceCommandResult,
   VoiceContextSnapshot,
+  VoiceIntent,
 } from '../voice/voiceTypes';
 import { useApp } from './AppContext';
+
+export type PageReadingStatus = 'idle' | 'reading' | 'paused' | 'stopped';
 
 export interface VoiceAssistantContextValue {
   // Support & state machine
@@ -50,6 +56,20 @@ export interface VoiceAssistantContextValue {
   availableVoices: SpeechSynthesisVoice[];
   hasNativeVoiceFor: (langCode: string) => boolean;
   getVoiceDiagnostics: (targetLang: string) => VoiceDiagnostics;
+
+  // Complete Page Reading ("Read This Page")
+  pageReadingStatus: PageReadingStatus;
+  pageReadingProgress: { current: number; total: number } | null;
+  readingAnnouncement: string;
+  readCurrentPage: () => {
+    started: boolean;
+    segmentCount: number;
+    scope?: string;
+    reason?: string;
+  };
+  pausePageReading: () => void;
+  resumePageReading: () => void;
+  stopPageReading: () => void;
 
   // Global Panel & Confirmations
   panelOpen: boolean;
@@ -112,6 +132,21 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
     null
   );
 
+  // Page reading state machine
+  const [pageReadingStatus, setPageReadingStatus] = useState<PageReadingStatus>('idle');
+  const [pageReadingProgress, setPageReadingProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [readingAnnouncement, setReadingAnnouncement] = useState('');
+
+  const pageReadingSessionRef = useRef(0);
+  const pageReadingStatusRef = useRef<PageReadingStatus>('idle');
+  const stoppedIndicatorTimerRef = useRef<number | null>(null);
+  const prevPageRef = useRef(app.currentPage);
+
+  pageReadingStatusRef.current = pageReadingStatus;
+
   const engineRef = useRef<VoiceCommandEngine>(new VoiceCommandEngine(1500));
   const customCaptureRef = useRef<((transcript: string) => void) | null>(null);
   const lastSpokenFeedbackRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
@@ -169,16 +204,196 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
     onFinalTranscript: handleFinalTranscript,
   });
 
-  // Cleanly stop active microphone when browser tab becomes inactive
+  const clearStoppedIndicatorTimer = useCallback(() => {
+    if (stoppedIndicatorTimerRef.current !== null) {
+      window.clearTimeout(stoppedIndicatorTimerRef.current);
+      stoppedIndicatorTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && voice.isListening) {
-        voice.stopListening();
-      }
+    return () => {
+      clearStoppedIndicatorTimer();
     };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [voice]);
+  }, [clearStoppedIndicatorTimer]);
+
+  const stopPageReading = useCallback(() => {
+    const wasActive =
+      pageReadingStatusRef.current === 'reading' ||
+      pageReadingStatusRef.current === 'paused';
+    pageReadingSessionRef.current += 1;
+    clearStoppedIndicatorTimer();
+    voice.stopSpeaking(wasActive);
+    setPageReadingProgress(null);
+
+    if (wasActive) {
+      setPageReadingStatus('stopped');
+      const stoppedText = translate(app.settings.interfaceLanguage, 'voice.readingStopped');
+      setReadingAnnouncement(stoppedText);
+      setLastActionLabel(stoppedText);
+      stoppedIndicatorTimerRef.current = window.setTimeout(() => {
+        if (pageReadingStatusRef.current === 'stopped') {
+          setPageReadingStatus('idle');
+        }
+        stoppedIndicatorTimerRef.current = null;
+      }, 2000);
+    } else {
+      setPageReadingStatus('idle');
+    }
+  }, [app.settings.interfaceLanguage, clearStoppedIndicatorTimer, voice]);
+
+  const pausePageReading = useCallback(() => {
+    voice.pauseSpeaking();
+    if (pageReadingStatusRef.current === 'reading') {
+      setPageReadingStatus('paused');
+      const pausedText = translate(app.settings.interfaceLanguage, 'voice.readingPaused');
+      setReadingAnnouncement(pausedText);
+      setLastActionLabel(pausedText);
+    }
+  }, [app.settings.interfaceLanguage, voice]);
+
+  const resumePageReading = useCallback(() => {
+    voice.resumeSpeaking();
+    if (pageReadingStatusRef.current === 'paused') {
+      setPageReadingStatus('reading');
+      const readingText = translate(app.settings.interfaceLanguage, 'voice.readingPage');
+      setReadingAnnouncement(readingText);
+      setLastActionLabel(readingText);
+    }
+  }, [app.settings.interfaceLanguage, voice]);
+
+  const readCurrentPage = useCallback((): {
+    started: boolean;
+    segmentCount: number;
+    scope?: string;
+    reason?: string;
+  } => {
+    const uiLang = app.settings.interfaceLanguage;
+    if (!app.settings.voiceEnabled) {
+      const reason = translate(uiLang, 'voice.voiceOff');
+      setReadingAnnouncement(reason);
+      setLastActionLabel(reason);
+      app.showToast(reason, 'warning');
+      return { started: false, segmentCount: 0, reason };
+    }
+    if (!voice.ttsSupported) {
+      const reason = translate(uiLang, 'voice.unavailable');
+      setReadingAnnouncement(reason);
+      setLastActionLabel(reason);
+      app.showToast(reason, 'warning');
+      return { started: false, segmentCount: 0, reason };
+    }
+
+    if (voice.isListening) {
+      voice.stopListening();
+    }
+
+    clearStoppedIndicatorTimer();
+    const extracted = extractPageReadingSegments(
+      typeof document !== 'undefined' ? (document as unknown as DomDocumentLike) : null,
+      { fallbackLanguage: uiLang }
+    );
+
+    if (extracted.isEmpty || extracted.segments.length === 0) {
+      const emptyMsg = translate(uiLang, 'voice.readPageEmpty');
+      setPageReadingStatus('idle');
+      setPageReadingProgress(null);
+      setReadingAnnouncement(emptyMsg);
+      setLastActionLabel(emptyMsg);
+      app.showToast(emptyMsg, 'info');
+      return { started: false, segmentCount: 0, scope: extracted.scope, reason: emptyMsg };
+    }
+
+    const sessionToken = pageReadingSessionRef.current + 1;
+    pageReadingSessionRef.current = sessionToken;
+    setPageReadingStatus('reading');
+    setPageReadingProgress({ current: 1, total: extracted.segments.length });
+
+    const startMsg = translate(uiLang, 'voice.readingPage');
+    setReadingAnnouncement(`${startMsg}.`);
+    setLastActionLabel(
+      `${startMsg} (${extracted.segments.length} ${extracted.segments.length === 1 ? 'section' : 'sections'})`
+    );
+
+    void voice
+      .speakSequence(
+        extracted.segments.map((seg) => ({
+          text: seg.text,
+          languageCode: seg.languageCode,
+        })),
+        {
+          messageId: 'page-reader',
+          onSegmentStart: ({ index, total }) => {
+            if (pageReadingSessionRef.current !== sessionToken) return;
+            setPageReadingProgress({ current: index + 1, total });
+          },
+        }
+      )
+      .then((tier) => {
+        if (pageReadingSessionRef.current !== sessionToken) return;
+        setPageReadingStatus('idle');
+        setPageReadingProgress(null);
+        if (tier === 'offline-fallback') {
+          const fallbackMsg = translate(uiLang, 'voice.unavailable');
+          setReadingAnnouncement(fallbackMsg);
+        }
+      })
+      .catch(() => {
+        if (pageReadingSessionRef.current !== sessionToken) return;
+        setPageReadingStatus('idle');
+        setPageReadingProgress(null);
+      });
+
+    return {
+      started: true,
+      segmentCount: extracted.segments.length,
+      scope: extracted.scope,
+    };
+  }, [app, clearStoppedIndicatorTimer, voice]);
+
+  // Synchronized stop/pause/resume wrappers so voice commands & buttons share the same state machine
+  const stopSpeakingSynced = useCallback(
+    (markInterrupted = false) => {
+      if (
+        pageReadingStatusRef.current === 'reading' ||
+        pageReadingStatusRef.current === 'paused'
+      ) {
+        stopPageReading();
+        return;
+      }
+      voice.stopSpeaking(markInterrupted);
+    },
+    [stopPageReading, voice]
+  );
+
+  const pauseSpeakingSynced = useCallback(() => {
+    if (pageReadingStatusRef.current === 'reading') {
+      pausePageReading();
+      return;
+    }
+    voice.pauseSpeaking();
+  }, [pausePageReading, voice]);
+
+  const resumeSpeakingSynced = useCallback(() => {
+    if (pageReadingStatusRef.current === 'paused') {
+      resumePageReading();
+      return;
+    }
+    voice.resumeSpeaking();
+  }, [resumePageReading, voice]);
+
+  // Auto-stop active page reading cleanly whenever the user navigates to another page
+  useEffect(() => {
+    if (prevPageRef.current !== app.currentPage) {
+      prevPageRef.current = app.currentPage;
+      if (
+        pageReadingStatusRef.current === 'reading' ||
+        pageReadingStatusRef.current === 'paused'
+      ) {
+        stopPageReading();
+      }
+    }
+  }, [app.currentPage, stopPageReading]);
 
   // Bounded Hands-Free recovery: never loop infinitely on permission denied or repeated errors
   useEffect(() => {
@@ -221,12 +436,17 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
         lastAssistant?.languageCode ?? app.settings.explanationLanguage,
       blintTranscriptOpen: app.blintTranscriptOpen,
       activeLanguageTab: app.languageTab,
+      isReadingPage:
+        pageReadingStatus === 'reading' || pageReadingStatus === 'paused',
+      isPaused: voice.isPaused || pageReadingStatus === 'paused',
     };
   }, [
     app,
     lastSpokenFeedback,
+    pageReadingStatus,
     pendingConfirmation,
     pendingLanguageClarificationCode,
+    voice.isPaused,
   ]);
 
   const startListening = useCallback(
@@ -235,6 +455,12 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
       onCustomCapture?: (transcript: string) => void;
       openPanel?: boolean;
     }) => {
+      if (
+        pageReadingStatusRef.current === 'reading' ||
+        pageReadingStatusRef.current === 'paused'
+      ) {
+        stopPageReading();
+      }
       if (options?.openPanel) {
         setPanelOpen(true);
       }
@@ -250,7 +476,7 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
       }
       voice.startListening(options?.recognitionLangOverride);
     },
-    [voice]
+    [stopPageReading, voice]
   );
 
   const selectVoiceByGender = useCallback(
@@ -272,6 +498,129 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
     [app, voice.availableVoices]
   );
 
+  const interpretAmbiguousCommand = useCallback(
+    async (
+      transcript: string,
+      snapshot: VoiceContextSnapshot
+    ): Promise<VoiceIntent | null> => {
+      if (app.serverMode !== 'live' || app.settings.preferLocalDemoMode) {
+        return null;
+      }
+      if (getEndpointCooldownRemainingSeconds('/api/voice/interpret') > 0) {
+        return null;
+      }
+      try {
+        const res = await apiClient.interpretVoiceCommand(
+          {
+            transcript,
+            currentPage: snapshot.currentPage,
+            interfaceLanguage: snapshot.settings.interfaceLanguage,
+            explanationLanguage: snapshot.settings.explanationLanguage,
+            hasActiveConversation: Boolean(
+              snapshot.activeConversation && snapshot.activeConversation.messages.length > 0
+            ),
+            isReadingPage: snapshot.isReadingPage,
+          },
+          { interfaceLanguage: snapshot.settings.interfaceLanguage }
+        );
+        if (!res.available || !res.intent || res.intent.confidence < 0.65) {
+          return null;
+        }
+        const parsed = res.intent;
+        switch (parsed.kind) {
+          case 'read_page':
+            return { category: 'audio', priority: 2, confidence: parsed.confidence, action: { type: 'read_page' } };
+          case 'stop_reading':
+            return { category: 'audio', priority: 1, confidence: parsed.confidence, action: { type: 'stop_speaking' } };
+          case 'pause_reading':
+            return { category: 'audio', priority: 2, confidence: parsed.confidence, action: { type: 'pause' } };
+          case 'resume_reading':
+            return { category: 'audio', priority: 2, confidence: parsed.confidence, action: { type: 'resume' } };
+          case 'repeat_last':
+            return { category: 'audio', priority: 2, confidence: parsed.confidence, action: { type: 'repeat' } };
+          case 'report_progress':
+            return {
+              category: 'progress',
+              priority: 4,
+              confidence: parsed.confidence,
+              action: {
+                type: 'report_progress',
+                responseLanguage: parsed.languageCode ?? snapshot.settings.interfaceLanguage,
+              },
+            };
+          case 'navigate':
+            if (parsed.page) {
+              return {
+                category: 'navigation',
+                priority: 4,
+                confidence: parsed.confidence,
+                action: { type: 'navigate', page: parsed.page },
+              };
+            }
+            return null;
+          case 'set_explanation_language':
+            if (parsed.languageCode) {
+              return {
+                category: 'settings',
+                priority: 5,
+                confidence: parsed.confidence,
+                action: { type: 'explanation_language', languageCode: parsed.languageCode },
+              };
+            }
+            return null;
+          case 'set_interface_language':
+            if (parsed.languageCode) {
+              return {
+                category: 'settings',
+                priority: 5,
+                confidence: parsed.confidence,
+                action: { type: 'interface_language', languageCode: parsed.languageCode },
+              };
+            }
+            return null;
+          case 'set_tutor_voice_language':
+            if (parsed.languageCode) {
+              return {
+                category: 'settings',
+                priority: 5,
+                confidence: parsed.confidence,
+                action: { type: 'tutor_voice_language', languageCode: parsed.languageCode },
+              };
+            }
+            return null;
+          case 'simpler_explanation':
+            return {
+              category: 'learning',
+              priority: 7,
+              confidence: parsed.confidence,
+              action: {
+                type: 'ask_tutor',
+                prompt: parsed.prompt?.trim() || 'Please explain that more simply.',
+                isFollowUp: true,
+              },
+            };
+          case 'ask_tutor':
+            return {
+              category: 'learning',
+              priority: 7,
+              confidence: parsed.confidence,
+              action: {
+                type: 'ask_tutor',
+                prompt: parsed.prompt?.trim() || transcript,
+                explanationLanguageOverride: parsed.languageCode,
+                targetMode: snapshot.currentPage === 'blint' ? 'blint' : 'tutor',
+              },
+            };
+          default:
+            return null;
+        }
+      } catch {
+        return null;
+      }
+    },
+    [app.serverMode, app.settings.preferLocalDemoMode]
+  );
+
   const buildExecutorDeps = useCallback((): CommandExecutorDeps => {
     const targetLangCode =
       app.settings.learningLanguage ??
@@ -287,12 +636,14 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
       closeVoicePanel: () => setPanelOpen(false),
 
       updateSettings: app.updateSettings,
-      stopSpeaking: voice.stopSpeaking,
-      pauseSpeaking: voice.pauseSpeaking,
-      resumeSpeaking: voice.resumeSpeaking,
+      stopSpeaking: stopSpeakingSynced,
+      pauseSpeaking: pauseSpeakingSynced,
+      resumeSpeaking: resumeSpeakingSynced,
       startListening: () => startListening(),
       stopListening: voice.stopListening,
       speakText: voice.speakText,
+      readCurrentPage,
+      interpretAmbiguousCommand,
       testVoice: (langCode: string) => voice.testVoice(langCode),
       hasNativeVoiceFor: voice.hasNativeVoiceFor,
       selectVoiceByGender,
@@ -378,7 +729,17 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
       getTodayDateKey,
       showToast: app.showToast,
     };
-  }, [app, selectVoiceByGender, startListening, voice]);
+  }, [
+    app,
+    interpretAmbiguousCommand,
+    pauseSpeakingSynced,
+    readCurrentPage,
+    resumeSpeakingSynced,
+    selectVoiceByGender,
+    startListening,
+    stopSpeakingSynced,
+    voice,
+  ]);
 
   const executeVoiceCommand = useCallback(
     async (transcript: string): Promise<VoiceCommandResult> => {
@@ -448,7 +809,6 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
       }
     },
     [
-      app.settings.preferredVoiceURI,
       app.settings.voiceConfirmationsEnabled,
       app.settings.voiceEnabled,
       buildContextSnapshot,
@@ -469,41 +829,98 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
     setPendingConfirmation(null);
     setPendingLanguageClarificationCode(null);
     setLastActionLabel('Action cancelled.');
-    voice.stopSpeaking(false);
-  }, [voice]);
+    stopSpeakingSynced(false);
+  }, [stopSpeakingSynced]);
 
-  // Global keyboard accessibility: Escape stops speaking/listening or cancels confirmation;
-  // Alt+M toggles listening when focus is not inside a text input.
+  // Ref-stabilized global event handlers (attached once, never churn on state updates)
+  const globalHandlersRef = useRef({
+    isListening: false,
+    isSpeaking: false,
+    isReadingPage: false,
+    pendingConfirmation: null as ConfirmationRequest | null,
+    panelOpen: false,
+    stopListening: () => {},
+    stopSpeakingSynced: (_markInterrupted?: boolean) => {},
+    cancelPendingAction: () => {},
+    startListening: (_options?: { openPanel?: boolean }) => {},
+    readCurrentPage: () => ({ started: false, segmentCount: 0 }),
+    stopPageReading: () => {},
+  });
+
+  globalHandlersRef.current = {
+    isListening: voice.isListening,
+    isSpeaking: voice.isSpeaking,
+    isReadingPage: pageReadingStatus === 'reading' || pageReadingStatus === 'paused',
+    pendingConfirmation,
+    panelOpen,
+    stopListening: voice.stopListening,
+    stopSpeakingSynced,
+    cancelPendingAction,
+    startListening,
+    readCurrentPage,
+    stopPageReading,
+  };
+
+  // Cleanly stop active microphone when browser tab becomes inactive
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && globalHandlersRef.current.isListening) {
+        globalHandlersRef.current.stopListening();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, []);
+
+  // Global keyboard accessibility:
+  // - Escape stops listening / page reading / speaking or cancels confirmation / closes panel
+  // - Alt+M toggles listening when focus is not inside a text input
+  // - Alt+R starts or stops "Read This Page" when focus is not inside a text input
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      const h = globalHandlersRef.current;
+
       if (event.key === 'Escape') {
-        if (voice.isListening) {
-          voice.stopListening();
-        } else if (voice.isSpeaking) {
-          voice.stopSpeaking(true);
-        } else if (pendingConfirmation) {
-          cancelPendingAction();
-        } else if (panelOpen) {
+        if (h.isListening) {
+          h.stopListening();
+        } else if (h.isReadingPage) {
+          h.stopPageReading();
+        } else if (h.isSpeaking) {
+          h.stopSpeakingSynced(true);
+        } else if (h.pendingConfirmation) {
+          h.cancelPendingAction();
+        } else if (h.panelOpen) {
           setPanelOpen(false);
         }
         return;
       }
 
+      const tag = (event.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+
       if (event.altKey && event.key.toLowerCase() === 'm') {
-        const tag = (event.target as HTMLElement | null)?.tagName?.toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
         event.preventDefault();
-        if (voice.isListening) {
-          voice.stopListening();
+        if (h.isListening) {
+          h.stopListening();
         } else {
-          startListening({ openPanel: true });
+          h.startListening({ openPanel: true });
+        }
+        return;
+      }
+
+      if (event.altKey && event.key.toLowerCase() === 'r') {
+        event.preventDefault();
+        if (h.isReadingPage) {
+          h.stopPageReading();
+        } else {
+          h.readCurrentPage();
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cancelPendingAction, panelOpen, pendingConfirmation, startListening, voice]);
+  }, []);
 
   // Deterministic 10-state Global Voice State Machine
   const globalVoiceState: GlobalVoiceState = useMemo(() => {
@@ -513,8 +930,8 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
     if (voice.isListening) return 'listening';
     if (isProcessingCommand || app.isSending) return 'processing';
     if (executingLabel) return 'executing';
-    if (voice.isPaused) return 'paused';
-    if (voice.isSpeaking) return 'speaking';
+    if (voice.isPaused || pageReadingStatus === 'paused') return 'paused';
+    if (voice.isSpeaking || pageReadingStatus === 'reading') return 'speaking';
     if (!voice.sttSupported) return 'unsupported';
     if (app.settings.voiceEnabled) return 'ready';
     return 'idle';
@@ -523,6 +940,7 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
     app.settings.voiceEnabled,
     executingLabel,
     isProcessingCommand,
+    pageReadingStatus,
     voice.isListening,
     voice.isPaused,
     voice.isSpeaking,
@@ -558,6 +976,13 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
     availableVoices: voice.availableVoices,
     hasNativeVoiceFor: voice.hasNativeVoiceFor,
     getVoiceDiagnostics: voice.getVoiceDiagnostics,
+    pageReadingStatus,
+    pageReadingProgress,
+    readingAnnouncement,
+    readCurrentPage,
+    pausePageReading,
+    resumePageReading,
+    stopPageReading,
     panelOpen,
     setPanelOpen,
     togglePanel: () => setPanelOpen((prev) => !prev),
@@ -570,9 +995,9 @@ export function VoiceAssistantProvider({ children }: { children: ReactNode }) {
     executeVoiceCommand,
     speakText: voice.speakText,
     replayLastSpoken: voice.replayLastSpoken,
-    pauseSpeaking: voice.pauseSpeaking,
-    resumeSpeaking: voice.resumeSpeaking,
-    stopSpeaking: voice.stopSpeaking,
+    pauseSpeaking: pauseSpeakingSynced,
+    resumeSpeaking: resumeSpeakingSynced,
+    stopSpeaking: stopSpeakingSynced,
     testVoice: voice.testVoice,
     clearVoiceNotice: voice.clearVoiceNotice,
     setProcessingState: voice.setProcessingState,

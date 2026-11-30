@@ -79,6 +79,11 @@ export interface VoiceDiagnostics {
   lastError: string | null;
 }
 
+export interface SpeechSegment {
+  text: string;
+  languageCode: string;
+}
+
 export interface SpeakOptions {
   text: string;
   languageCode: string;
@@ -89,6 +94,18 @@ export interface SpeakOptions {
   preferredVoiceURI?: string;
   interfaceLanguage?: string;
   resumeHandsFreeAfter?: boolean;
+}
+
+export interface SpeakSequenceOptions {
+  segments: SpeechSegment[];
+  messageId?: string;
+  rate?: number;
+  pitch?: number;
+  volume?: number;
+  preferredVoiceURI?: string;
+  interfaceLanguage?: string;
+  resumeHandsFreeAfter?: boolean;
+  onSegmentStart?: (info: { index: number; total: number; languageCode: string }) => void;
 }
 
 export interface VoiceEngineCallbacks {
@@ -467,6 +484,8 @@ export class VoiceEngine {
   private lastProviderLabel: string | null = null;
   private lastError: string | null = null;
   private lastSpokenRequest: SpeakOptions | null = null;
+  private lastSpokenSequence: SpeakSequenceOptions | null = null;
+  private resumeWaiters: Array<() => void> = [];
 
   // Retain active utterances to prevent Chromium/WebKit GC from dropping onend callbacks
   private readonly activeUtterances = new Set<SpeechSynthesisUtteranceLike>();
@@ -561,9 +580,27 @@ export class VoiceEngine {
     }
   }
 
+  private releaseResumeWaiters(): void {
+    if (this.resumeWaiters.length === 0) return;
+    const waiters = this.resumeWaiters.splice(0, this.resumeWaiters.length);
+    for (const wake of waiters) {
+      wake();
+    }
+  }
+
+  private waitIfPaused(sessionId: number): Promise<void> {
+    if (!this.isPaused || this.sessionId !== sessionId) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.resumeWaiters.push(resolve);
+    });
+  }
+
   public stop(): void {
     this.sessionId += 1;
     this.clearTimers();
+    this.releaseResumeWaiters();
 
     if (this.activeServerAbort) {
       this.activeServerAbort.abort();
@@ -591,17 +628,19 @@ export class VoiceEngine {
   }
 
   public pause(): boolean {
-    if (!this.isSpeaking || this.isPaused) return false;
+    if ((!this.isSpeaking && !this.isLoadingAudio) || this.isPaused) return false;
 
-    if (this.activeTier === 'server-tts' && this.activeAudio) {
-      try {
-        this.activeAudio.pause();
-        this.isPaused = true;
-        this.emitState();
-        return true;
-      } catch {
-        return false;
+    if (this.activeTier === 'server-tts') {
+      if (this.activeAudio) {
+        try {
+          this.activeAudio.pause();
+        } catch {
+          return false;
+        }
       }
+      this.isPaused = true;
+      this.emitState();
+      return true;
     }
 
     const synth = this.deps.getSynthesis();
@@ -621,15 +660,18 @@ export class VoiceEngine {
   public resume(): boolean {
     if (!this.isPaused) return false;
 
-    if (this.activeTier === 'server-tts' && this.activeAudio) {
-      try {
-        void Promise.resolve(this.activeAudio.play()).catch(() => {});
-        this.isPaused = false;
-        this.emitState();
-        return true;
-      } catch {
-        return false;
+    if (this.activeTier === 'server-tts') {
+      if (this.activeAudio) {
+        try {
+          void Promise.resolve(this.activeAudio.play()).catch(() => {});
+        } catch {
+          return false;
+        }
       }
+      this.isPaused = false;
+      this.releaseResumeWaiters();
+      this.emitState();
+      return true;
     }
 
     const synth = this.deps.getSynthesis();
@@ -637,16 +679,24 @@ export class VoiceEngine {
       try {
         synth.resume();
         this.isPaused = false;
+        this.releaseResumeWaiters();
         this.emitState();
         return true;
       } catch {
         return false;
       }
     }
-    return false;
+
+    this.isPaused = false;
+    this.releaseResumeWaiters();
+    this.emitState();
+    return true;
   }
 
   public async replayLast(): Promise<VoicePlaybackTier | null> {
+    if (this.lastSpokenSequence) {
+      return this.speakSequence(this.lastSpokenSequence);
+    }
     if (!this.lastSpokenRequest) return null;
     return this.speak(this.lastSpokenRequest);
   }
@@ -694,13 +744,13 @@ export class VoiceEngine {
     }
 
     this.lastSpokenRequest = { ...options };
+    this.lastSpokenSequence = null;
     this.stop();
     const currentSession = this.sessionId;
     const rate = clampNumber(options.rate ?? 1.0, 0.5, 2.0, 1.0);
     const pitch = clampNumber(options.pitch ?? 1.0, 0.5, 1.5, 1.0);
     const volume = clampNumber(options.volume ?? 1.0, 0.0, 1.0, 1.0);
     const langMeta = getLanguageOption(options.languageCode);
-    const prefix = normalizeBcp47(options.languageCode).split('-')[0];
 
     this.callbacks.onWarning?.(null);
     this.lastError = null;
@@ -711,81 +761,28 @@ export class VoiceEngine {
       return 'offline-fallback';
     }
 
-    const resolved = resolveBrowserVoice(voices, options.languageCode, options.preferredVoiceURI);
-
-    // Priority 1 (Native Browser Voice) or Priority 2 (Verified Multilingual Browser Voice)
-    if (
-      synth &&
-      resolved.voice &&
-      (resolved.tier === 'native-browser' || resolved.tier === 'multilingual-browser')
-    ) {
-      const browserSucceeded = await this.speakViaBrowserSynthesis({
-        synth,
-        chunks: splitSpeechChunks(cleaned),
-        voice: resolved.voice,
-        langCode: options.languageCode,
-        rate,
-        pitch,
-        volume,
-        tier: resolved.tier,
-        messageId: options.messageId ?? null,
-        sessionId: currentSession,
-        resumeHandsFreeAfter: Boolean(options.resumeHandsFreeAfter),
-      });
-
-      if (browserSucceeded) {
-        return resolved.tier;
-      }
-      if (this.sessionId !== currentSession) {
-        return resolved.tier;
-      }
-      // Browser synthesis errored mid-playback -> fall through to Priority 3 Server TTS!
-    }
-
-    // Priority 3: Authoritative Server-Side TTS (Gemini TTS / Google Cloud TTS via POST /api/tts)
-    const serverOutcome = await this.speakViaServerTts({
-      text: cleaned.slice(0, 1200),
+    const outcome = await this.speakSingleSegment({
+      cleanedText: cleaned,
       languageCode: options.languageCode,
+      synth,
+      voices,
       rate,
       pitch,
       volume,
-      messageId: options.messageId ?? null,
+      preferredVoiceURI: options.preferredVoiceURI,
       interfaceLanguage: options.interfaceLanguage,
+      messageId: options.messageId ?? null,
       sessionId: currentSession,
       resumeHandsFreeAfter: Boolean(options.resumeHandsFreeAfter),
+      suppressEndState: false,
     });
 
-    if (serverOutcome.played) {
-      return 'server-tts';
+    if (outcome.played) {
+      return outcome.tier;
     }
 
     if (this.sessionId !== currentSession) {
       return 'offline-fallback';
-    }
-
-    // For Latin-script languages where server TTS is unconfigured and browser has speechSynthesis
-    // (e.g. Spanish/French/German with a default browser voice), allow best-effort browser playback
-    // with a transparent notice — NEVER do this for Tamil, Hindi, Japanese, or Arabic!
-    if (synth && !STRICT_NON_LATIN_PREFIXES.has(prefix) && voices.length > 0) {
-      this.callbacks.onWarning?.(
-        `No dedicated ${langMeta.name} (${options.languageCode}) voice was found; using default browser speech.`
-      );
-      const bestEffortOk = await this.speakViaBrowserSynthesis({
-        synth,
-        chunks: splitSpeechChunks(cleaned),
-        voice: null,
-        langCode: options.languageCode,
-        rate,
-        pitch,
-        volume,
-        tier: 'multilingual-browser',
-        messageId: options.messageId ?? null,
-        sessionId: currentSession,
-        resumeHandsFreeAfter: Boolean(options.resumeHandsFreeAfter),
-      });
-      if (bestEffortOk) {
-        return 'multilingual-browser';
-      }
     }
 
     // Priority 4: Honest Offline Fallback (never fake audio, never stuck in Speaking state)
@@ -797,17 +794,282 @@ export class VoiceEngine {
     this.lastPlaybackTier = 'offline-fallback';
     this.lastProviderLabel = 'Offline text fallback';
     this.lastError =
-      serverOutcome.errorMessage ??
+      outcome.errorMessage ??
       `No native ${langMeta.name} (${options.languageCode}) voice is installed in this browser and server TTS is unavailable.`;
     this.emitState();
 
     const guidance =
       langMeta.shortCode === 'ta'
-        ? `Tamil audio could not play automatically: this browser has no native Tamil (ta-IN) voice pack and server-side Tamil TTS is currently unavailable (${serverOutcome.reason}). Full Tamil text is displayed — configure GEMINI_API_KEY on the server or install a Tamil OS voice pack, then click Retry.`
-        : `${langMeta.name} (${options.languageCode}) audio is unavailable (${serverOutcome.reason}). Full ${langMeta.name} text remains visible; configure server TTS or install an OS ${langMeta.name} voice pack.`;
+        ? `Tamil audio could not play automatically: this browser has no native Tamil (ta-IN) voice pack and server-side Tamil TTS is currently unavailable (${outcome.reason}). Full Tamil text is displayed — configure GEMINI_API_KEY on the server or install a Tamil OS voice pack, then click Retry.`
+        : `${langMeta.name} (${options.languageCode}) audio is unavailable (${outcome.reason}). Full ${langMeta.name} text remains visible; configure server TTS or install an OS ${langMeta.name} voice pack.`;
 
     this.callbacks.onWarning?.(guidance);
     return 'offline-fallback';
+  }
+
+  /**
+   * Speaks an ordered sequence of multilingual segments (used by "Read This Page")
+   * with per-segment language voice resolution, seamless pause/resume across segments,
+   * zero overlapping speech, and graceful handling of missing voices or errors.
+   */
+  public async speakSequence(options: SpeakSequenceOptions): Promise<VoicePlaybackTier> {
+    const cleanedSegments = options.segments
+      .map((seg) => ({
+        text: prepareSpeechText(seg.text),
+        languageCode: seg.languageCode || options.interfaceLanguage || 'en-US',
+      }))
+      .filter((seg) => seg.text.length > 0);
+
+    if (cleanedSegments.length === 0) {
+      this.callbacks.onWarning?.(null);
+      return 'offline-fallback';
+    }
+
+    this.lastSpokenSequence = { ...options, segments: cleanedSegments };
+    this.lastSpokenRequest = null;
+    this.stop();
+    const currentSession = this.sessionId;
+    const rate = clampNumber(options.rate ?? 1.0, 0.5, 2.0, 1.0);
+    const pitch = clampNumber(options.pitch ?? 1.0, 0.5, 1.5, 1.0);
+    const volume = clampNumber(options.volume ?? 1.0, 0.0, 1.0, 1.0);
+
+    this.callbacks.onWarning?.(null);
+    this.lastError = null;
+
+    const synth = this.deps.getSynthesis();
+    const voices = await waitForBrowserVoices(synth, this.deps.voiceLoadTimeoutMs);
+    if (this.sessionId !== currentSession) {
+      return 'offline-fallback';
+    }
+
+    let lastSuccessfulTier: VoicePlaybackTier | null = null;
+    const skippedLanguages = new Set<string>();
+    let lastFailureReason = 'no voice available';
+
+    for (let i = 0; i < cleanedSegments.length; i += 1) {
+      if (this.sessionId !== currentSession) {
+        return lastSuccessfulTier ?? 'offline-fallback';
+      }
+
+      await this.waitIfPaused(currentSession);
+      if (this.sessionId !== currentSession) {
+        return lastSuccessfulTier ?? 'offline-fallback';
+      }
+
+      const segment = cleanedSegments[i];
+      const isLast = i === cleanedSegments.length - 1;
+
+      options.onSegmentStart?.({
+        index: i,
+        total: cleanedSegments.length,
+        languageCode: segment.languageCode,
+      });
+
+      const outcome = await this.speakSingleSegment({
+        cleanedText: segment.text,
+        languageCode: segment.languageCode,
+        synth,
+        voices,
+        rate,
+        pitch,
+        volume,
+        preferredVoiceURI: options.preferredVoiceURI,
+        interfaceLanguage: options.interfaceLanguage,
+        messageId: options.messageId ?? 'page-reader',
+        sessionId: currentSession,
+        resumeHandsFreeAfter: isLast && Boolean(options.resumeHandsFreeAfter),
+        suppressEndState: !isLast,
+      });
+
+      if (this.sessionId !== currentSession) {
+        return lastSuccessfulTier ?? 'offline-fallback';
+      }
+
+      if (outcome.played) {
+        lastSuccessfulTier = outcome.tier;
+      } else {
+        skippedLanguages.add(getLanguageOption(segment.languageCode).name);
+        lastFailureReason = outcome.reason;
+      }
+    }
+
+    if (this.sessionId !== currentSession) {
+      return lastSuccessfulTier ?? 'offline-fallback';
+    }
+
+    // Ensure clean end state if the final segment was skipped or failed after earlier segments played
+    if (this.isSpeaking || this.isPaused || this.isLoadingAudio) {
+      this.clearTimers();
+      this.isSpeaking = false;
+      this.isPaused = false;
+      this.isLoadingAudio = false;
+      this.speakingMessageId = null;
+      this.activeTier = null;
+      this.emitState();
+    }
+
+    if (lastSuccessfulTier) {
+      if (skippedLanguages.size > 0) {
+        this.callbacks.onWarning?.(
+          `Finished reading available sections. Some ${Array.from(skippedLanguages).join(', ')} sections could not be spoken because no matching voice or server TTS was available.`
+        );
+      }
+      return lastSuccessfulTier;
+    }
+
+    // No segment could be spoken at all -> honest offline fallback
+    this.lastPlaybackTier = 'offline-fallback';
+    this.lastProviderLabel = 'Offline text fallback';
+    this.lastError = `Unable to read this page aloud (${lastFailureReason}).`;
+    this.emitState();
+    this.callbacks.onWarning?.(
+      `Could not read this page aloud (${lastFailureReason}). Install a matching OS voice pack or configure server TTS, then try again.`
+    );
+    return 'offline-fallback';
+  }
+
+  private async speakSingleSegment(params: {
+    cleanedText: string;
+    languageCode: string;
+    synth: SpeechSynthesisLike | null;
+    voices: VoiceLike[];
+    rate: number;
+    pitch: number;
+    volume: number;
+    preferredVoiceURI?: string;
+    interfaceLanguage?: string;
+    messageId: string | null;
+    sessionId: number;
+    resumeHandsFreeAfter: boolean;
+    suppressEndState: boolean;
+  }): Promise<{ played: boolean; tier: VoicePlaybackTier; reason: string; errorMessage?: string }> {
+    const {
+      cleanedText,
+      languageCode,
+      synth,
+      voices,
+      rate,
+      pitch,
+      volume,
+      preferredVoiceURI,
+      interfaceLanguage,
+      messageId,
+      sessionId,
+      resumeHandsFreeAfter,
+      suppressEndState,
+    } = params;
+
+    const langMeta = getLanguageOption(languageCode);
+    const prefix = normalizeBcp47(languageCode).split('-')[0];
+    const resolved = resolveBrowserVoice(voices, languageCode, preferredVoiceURI);
+
+    // Priority 1 (Native Browser Voice) or Priority 2 (Verified Multilingual Browser Voice)
+    if (
+      synth &&
+      resolved.voice &&
+      (resolved.tier === 'native-browser' || resolved.tier === 'multilingual-browser')
+    ) {
+      const browserSucceeded = await this.speakViaBrowserSynthesis({
+        synth,
+        chunks: splitSpeechChunks(cleanedText),
+        voice: resolved.voice,
+        langCode: languageCode,
+        rate,
+        pitch,
+        volume,
+        tier: resolved.tier,
+        messageId,
+        sessionId,
+        resumeHandsFreeAfter,
+        suppressEndState,
+      });
+
+      if (browserSucceeded) {
+        return { played: true, tier: resolved.tier, reason: 'completed' };
+      }
+      if (this.sessionId !== sessionId) {
+        return { played: false, tier: resolved.tier, reason: 'cancelled' };
+      }
+      // Browser synthesis errored mid-playback -> fall through to Priority 3 Server TTS!
+    }
+
+    // Priority 3: Authoritative Server-Side TTS (chunked cleanly for long passages instead of truncating)
+    const serverChunks = splitSpeechChunks(cleanedText, 1050);
+    let anyServerChunkPlayed = false;
+    let lastServerReason = 'server TTS unavailable';
+    let lastServerError: string | undefined;
+
+    for (let c = 0; c < serverChunks.length; c += 1) {
+      if (this.sessionId !== sessionId) {
+        return { played: anyServerChunkPlayed, tier: 'server-tts', reason: 'cancelled' };
+      }
+      await this.waitIfPaused(sessionId);
+      if (this.sessionId !== sessionId) {
+        return { played: anyServerChunkPlayed, tier: 'server-tts', reason: 'cancelled' };
+      }
+
+      const isFinalChunkOfSegment = c === serverChunks.length - 1;
+      const serverOutcome = await this.speakViaServerTts({
+        text: serverChunks[c],
+        languageCode,
+        rate,
+        pitch,
+        volume,
+        messageId,
+        interfaceLanguage,
+        sessionId,
+        resumeHandsFreeAfter: isFinalChunkOfSegment && resumeHandsFreeAfter,
+        suppressEndState: suppressEndState || !isFinalChunkOfSegment,
+      });
+
+      if (serverOutcome.played) {
+        anyServerChunkPlayed = true;
+      } else {
+        lastServerReason = serverOutcome.reason;
+        lastServerError = serverOutcome.errorMessage;
+        break;
+      }
+    }
+
+    if (anyServerChunkPlayed) {
+      return { played: true, tier: 'server-tts', reason: 'completed' };
+    }
+
+    if (this.sessionId !== sessionId) {
+      return { played: false, tier: 'offline-fallback', reason: 'cancelled' };
+    }
+
+    // For Latin-script languages where server TTS is unconfigured and browser has speechSynthesis,
+    // allow best-effort browser playback with a transparent notice — NEVER for Tamil, Hindi, Japanese, Arabic!
+    if (synth && !STRICT_NON_LATIN_PREFIXES.has(prefix) && voices.length > 0) {
+      this.callbacks.onWarning?.(
+        `No dedicated ${langMeta.name} (${languageCode}) voice was found; using default browser speech.`
+      );
+      const bestEffortOk = await this.speakViaBrowserSynthesis({
+        synth,
+        chunks: splitSpeechChunks(cleanedText),
+        voice: null,
+        langCode: languageCode,
+        rate,
+        pitch,
+        volume,
+        tier: 'multilingual-browser',
+        messageId,
+        sessionId,
+        resumeHandsFreeAfter,
+        suppressEndState,
+      });
+      if (bestEffortOk) {
+        return { played: true, tier: 'multilingual-browser', reason: 'completed' };
+      }
+    }
+
+    return {
+      played: false,
+      tier: 'offline-fallback',
+      reason: lastServerReason,
+      errorMessage: lastServerError,
+    };
   }
 
   private speakViaBrowserSynthesis(params: {
@@ -822,6 +1084,7 @@ export class VoiceEngine {
     messageId: string | null;
     sessionId: number;
     resumeHandsFreeAfter: boolean;
+    suppressEndState?: boolean;
   }): Promise<boolean> {
     const {
       synth,
@@ -835,6 +1098,7 @@ export class VoiceEngine {
       messageId,
       sessionId,
       resumeHandsFreeAfter,
+      suppressEndState = false,
     } = params;
 
     if (chunks.length === 0) return Promise.resolve(false);
@@ -884,16 +1148,18 @@ export class VoiceEngine {
         if (index >= chunks.length) {
           this.clearTimers();
           this.activeUtterances.clear();
-          this.isSpeaking = false;
-          this.isPaused = false;
-          this.speakingMessageId = null;
-          this.activeTier = null;
-          this.emitState();
-          this.callbacks.onComplete?.({
-            sessionId,
-            tier,
-            resumeHandsFreeAfter,
-          });
+          if (!suppressEndState) {
+            this.isSpeaking = false;
+            this.isPaused = false;
+            this.speakingMessageId = null;
+            this.activeTier = null;
+            this.emitState();
+            this.callbacks.onComplete?.({
+              sessionId,
+              tier,
+              resumeHandsFreeAfter,
+            });
+          }
           resolve(true);
           return;
         }
@@ -1008,6 +1274,7 @@ export class VoiceEngine {
     interfaceLanguage?: string;
     sessionId: number;
     resumeHandsFreeAfter: boolean;
+    suppressEndState?: boolean;
   }): Promise<{ played: boolean; reason: string; errorMessage?: string }> {
     const {
       text,
@@ -1019,6 +1286,7 @@ export class VoiceEngine {
       interfaceLanguage,
       sessionId,
       resumeHandsFreeAfter,
+      suppressEndState = false,
     } = params;
 
     const cacheKey = `${languageCode}|${text}`;
@@ -1128,16 +1396,18 @@ export class VoiceEngine {
             return;
           }
           this.cleanupAudioElement();
-          this.isSpeaking = false;
-          this.isPaused = false;
-          this.speakingMessageId = null;
-          this.activeTier = null;
-          this.emitState();
-          this.callbacks.onComplete?.({
-            sessionId,
-            tier: 'server-tts',
-            resumeHandsFreeAfter,
-          });
+          if (!suppressEndState) {
+            this.isSpeaking = false;
+            this.isPaused = false;
+            this.speakingMessageId = null;
+            this.activeTier = null;
+            this.emitState();
+            this.callbacks.onComplete?.({
+              sessionId,
+              tier: 'server-tts',
+              resumeHandsFreeAfter,
+            });
+          }
           resolve({ played: true, reason: 'completed' });
         };
 

@@ -5,6 +5,7 @@ import {
   resolveBrowserVoice,
   unlockBrowserAudioContext,
   VoiceEngine,
+  type SpeechSegment,
   type VoiceDiagnostics,
   type VoiceLike,
   type VoicePlaybackTier,
@@ -104,6 +105,14 @@ export interface UseVoiceAssistantResult {
     messageId?: string,
     options?: { resumeHandsFreeAfter?: boolean }
   ) => void;
+  speakSequence: (
+    segments: SpeechSegment[],
+    options?: {
+      messageId?: string;
+      resumeHandsFreeAfter?: boolean;
+      onSegmentStart?: (info: { index: number; total: number; languageCode: string }) => void;
+    }
+  ) => Promise<VoicePlaybackTier>;
   replayLastSpoken: () => void;
   pauseSpeaking: () => void;
   resumeSpeaking: () => void;
@@ -527,6 +536,42 @@ export function useVoiceAssistant({
     ]
   );
 
+  const speakSequence = useCallback(
+    async (
+      segments: SpeechSegment[],
+      options?: {
+        messageId?: string;
+        resumeHandsFreeAfter?: boolean;
+        onSegmentStart?: (info: { index: number; total: number; languageCode: string }) => void;
+      }
+    ): Promise<VoicePlaybackTier> => {
+      if (!voiceEnabled) return 'offline-fallback';
+      unlockBrowserAudioContext();
+      clearTimers();
+      if (!voiceEngineRef.current) return 'offline-fallback';
+      return voiceEngineRef.current.speakSequence({
+        segments,
+        messageId: options?.messageId,
+        rate: speechRate,
+        pitch: speechPitch,
+        volume: speechVolume,
+        preferredVoiceURI,
+        interfaceLanguage,
+        resumeHandsFreeAfter: options?.resumeHandsFreeAfter,
+        onSegmentStart: options?.onSegmentStart,
+      });
+    },
+    [
+      clearTimers,
+      interfaceLanguage,
+      preferredVoiceURI,
+      speechPitch,
+      speechRate,
+      speechVolume,
+      voiceEnabled,
+    ]
+  );
+
   const replayLastSpoken = useCallback(() => {
     if (!voiceEnabled) return;
     unlockBrowserAudioContext();
@@ -610,6 +655,7 @@ export function useVoiceAssistant({
     startListening,
     stopListening,
     speakText,
+    speakSequence,
     replayLastSpoken,
     pauseSpeaking,
     resumeSpeaking,

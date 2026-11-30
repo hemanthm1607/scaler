@@ -89,7 +89,8 @@ export function LanguageLearningPage() {
     recordQuizResult(
       'english',
       `${targetLang.name} Practice`,
-      optionIndex === correctIndex ? 1 : 0
+      optionIndex === correctIndex ? 1 : 0,
+      1
     );
   };
 

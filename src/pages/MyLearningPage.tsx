@@ -13,6 +13,7 @@ import { useGlobalVoice } from '../context/VoiceAssistantContext';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useI18n } from '../i18n/useI18n';
 import { computeCurrentStreak } from '../store/storage';
+import { computeLearningMilestones } from '../voice/progressReporter';
 import type { SubjectId } from '../types/tutor';
 
 export function MyLearningPage() {
@@ -44,33 +45,8 @@ export function MyLearningPage() {
 
   const maxSubjectCount = subjectEntries[0]?.[1] ?? 1;
 
-  // Honest milestones earned strictly from real persisted activity
-  const milestones = [
-    {
-      id: 'first-session',
-      title: 'First Learning Session',
-      detail: 'Complete at least 1 conversation with the tutor.',
-      earned: conversations.length >= 1,
-    },
-    {
-      id: 'voice-learner',
-      title: 'Voice-First Learner',
-      detail: 'Ask at least 1 question using your voice.',
-      earned: learningProgress.voiceTurnsCount >= 1,
-    },
-    {
-      id: 'multilingual',
-      title: 'Multilingual Explorer',
-      detail: 'Learn or practice across 2 or more languages.',
-      earned: learningProgress.languagesUsed.length >= 2,
-    },
-    {
-      id: 'quiz-taker',
-      title: 'Active Self-Tester',
-      detail: 'Finish at least 1 interactive practice quiz.',
-      earned: learningProgress.quizzesCompleted >= 1,
-    },
-  ];
+  // Honest milestones earned strictly from real persisted activity (shared with voice progress report)
+  const milestones = computeLearningMilestones(learningProgress, conversations);
 
   return (
     <div className="mx-auto w-full max-w-[1200px] space-y-8 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
